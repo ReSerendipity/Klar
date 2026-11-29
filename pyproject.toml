@@ -1,6 +1,6 @@
 [project]
 name = "seedvr2-turbo"
-version = "2.0.2"
+version = "2.0.3"
 description = "SeedVR2 - AI-powered video & image super-resolution toolkit"
 readme = "README.md"
 license = {text = "Apache-2.0"}

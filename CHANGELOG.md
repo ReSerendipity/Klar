@@ -6,7 +6,7 @@
 
 > 2026 Q3 及更早版本已分片到 [CHANGELOG-2026-Q3.md](CHANGELOG-2026-Q3.md)（C 轨，单片 ≤128 KiB）。
 
-## [Unreleased]
+## [2.0.3] - 2026-11-29
 
 ### Fixed
 
@@ -15,6 +15,10 @@
 * **downloads**: 在线安装推理环境增加阶段心跳，pip 长时间无输出时进度不再停在 0%；`downloads_catalog.json` 缺失时页面给出可操作提示，发布校验 `verify_release_integrity.py` 增加 catalog 门禁。
 * **runtime**: 文案区分“推理运行环境（Python + PyTorch）”与“VC++ 运行库”；桌面启动链路（`start_portable.py`）增加 VC++ DLL 预检，缺失时打印微软官方安装链接。
 * **watermark**: 水印密钥文件为空/过短时备份为 `.invalid-<ts>` 并重建，审计 `WATERMARK_KEY_INVALID`，避免旧密钥阻断出图。
+
+### Changed
+
+* **memory**: 系统内存守卫从“超阈值立即终止”改为可配置的 `memory_guard_mode`（`off` / `warn` 默认 / `enforce`）。默认 `warn` 只在超过 `memory_threshold` 或低于 `memory_min_available_gb` 时告警并回收内存，任务继续；`enforce` 保留旧终止行为。新增 `memory_preload_mode`（加载前预检默认仅告警，可用 `memory_preload_safety_factor` 调倍数）与 `video_segment_memory_mode`（单段超限先自动缩段，默认仅告警并继续；`enforce` 才返回失败），取消因内存阈值直接截断任务的默认路径；同类告警按 `memory_warn_cooldown_s` 节流，避免逐帧刷日志。
 
 ## [2.0.2] - 2026-11-24
 

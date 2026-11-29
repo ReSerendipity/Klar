@@ -6,13 +6,16 @@
 - 分段流式端到端推理 (mock 模型层, 真实 cv2 读取 + 帧写盘)
 """
 
+import logging
 import os
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import cv2
 import numpy as np
+import pytest
 
+from app.integrated_app.engines._memory_utils import MemoryGuardConfig
 from app.integrated_app.engines._video_pipeline import _VideoPipelineMixin
 from app.integrated_app.video_processor import VideoInfo
 
@@ -151,6 +154,22 @@ class TestAlignSegmentSize:
         assert _VideoPipelineMixin._align_segment_size(0) == 1
 
 
+class TestEffectiveSegmentOverlap:
+    @pytest.mark.parametrize(
+        ("segment_size", "overlap", "expected"),
+        [
+            (25, 8, 8),
+            (25, 25, 24),
+            (25, 100, 24),
+            (5, -3, 0),
+            (1, 8, 0),
+            (0, 8, 0),
+        ],
+    )
+    def test_clamped_to_valid_range(self, segment_size, overlap, expected):
+        assert _VideoPipelineMixin._effective_segment_overlap(segment_size, overlap) == expected
+
+
 class TestEstimateSegmentMemory:
     def test_positive_estimate(self):
         engine = MockVideoEngine(_make_video_info("x.mp4", 10))
@@ -204,6 +223,10 @@ class TestMemoryProtection:
         engine = MockVideoEngine(info)
         with (
             patch.object(engine, "_available_ram_gb", return_value=0.05),
+            patch(
+                "app.integrated_app.engines._video_pipeline._load_memory_config",
+                return_value=MemoryGuardConfig(video_segment_mode="enforce"),
+            ),
             patch("app.integrated_app.engines._video_pipeline._check_memory", return_value=0.0),
             patch("app.integrated_app.engines._video_pipeline._log_memory"),
         ):
@@ -211,6 +234,31 @@ class TestMemoryProtection:
         assert not result.success
         assert result.error is not None
         assert "无法安全处理" in result.error
+
+    def test_insufficient_ram_warn_mode_continues(self, tmp_path, caplog):
+        from app.integrated_app.engines import _memory_utils as memory_utils
+
+        memory_utils._memory_warn_last_at.clear()
+        video_path = _make_test_video(tmp_path / "input.mp4", 10, 64, 64)
+        info = _make_video_info(video_path, 10, 64, 64)
+        engine = MockVideoEngine(info)
+        with (
+            caplog.at_level(logging.WARNING, logger="app.integrated_app.engines._memory_utils"),
+            patch.object(engine, "_available_ram_gb", return_value=1e-5),
+            patch(
+                "app.integrated_app.engines._video_pipeline._load_memory_config",
+                return_value=MemoryGuardConfig(video_segment_mode="warn"),
+            ),
+            patch("app.integrated_app.engines._video_pipeline._check_memory", return_value=0.0),
+            patch("app.integrated_app.engines._video_pipeline._log_memory"),
+            patch("app.integrated_app.engines._video_pipeline._cleanup_cuda_cache"),
+            patch("app.integrated_app.engines._video_pipeline.shutil.rmtree"),
+        ):
+            result = engine._infer_video_impl(str(video_path), str(tmp_path / "out"))
+
+        assert result.success
+        assert result.metadata["segment_size"] == 1
+        assert any("视频分段内存/warn" in record.message for record in caplog.records)
 
     def test_video_info_invalid_returns_error(self, tmp_path):
         info = _make_video_info("x.mp4", 0)  # frame_count=0

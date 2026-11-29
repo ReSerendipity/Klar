@@ -27,8 +27,10 @@
 4. 后处理: 颜色校正、小波重建、锐化、EXIF复制 (无模型)
 
 内存安全机制:
-- 严格内存监控: RAM 使用率超过 95% 立即终止推理
-- 加载前预检: 确认可用内存至少为模型大小的 1.5 倍
+- 可配置内存守卫: RAM 超阈值默认仅告警并回收内存（memory_guard_mode=warn），
+  可切 enforce 恢复旧行为（超阈值终止任务）/ off 完全关闭
+- 加载前预检: 默认可用内存 ≥ 模型大小 1.5 倍仅告警（memory_preload_mode=warn），
+  可切 enforce 拒绝加载 / off 跳过；倍数 memory_preload_safety_factor 可配
 - 分阶段销毁: DiT/VAE 用完立即完全销毁，释放 VRAM+RAM
 - BlockSwap: transformer 块动态在 GPU/CPU 间交换，降低峰值显存
 - Tiled VAE: 支持分块编解码，自动 tile size 推荐和 OOM 回退
@@ -94,20 +96,47 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# 内存监控 (严格模式: 超 95% 立即终止模型)
+# 内存守卫（可配置模式: off=关闭 / warn=告警继续 / enforce=终止）
 # ---------------------------------------------------------------------------
 
+_MEMORY_GUARD_MODE = "warn"
+"""默认内存守卫模式：warn 只告警并尝试回收内存，任务继续；
+
+enforce 为旧行为（清理+多次采样后仍超阈值则抛 MemoryError 终止任务），
+off 完全不检查。对应 config.yaml ``inference.memory_guard_mode``。"""
+
+_MEMORY_PRELOAD_MODE = "warn"
+"""默认加载前内存预检模式：warn 不满足条件仅告警并继续加载；
+
+enforce 拒绝加载（旧行为），off 跳过预检。
+对应 config.yaml ``inference.memory_preload_mode``。"""
+
 _MEMORY_THRESHOLD = 0.95
-"""内存使用率阈值 (95%)，超过此阈值立即终止模型加载/推理，防止系统卡死"""
+"""内存使用率阈值 (95%)，超过后按 memory_guard_mode 处理"""
 
 _MEMORY_MIN_AVAILABLE_GB = 2.0
-"""绝对可用内存下限 (GB)，低于此值同样终止推理"""
+"""绝对可用内存下限 (GB)，低于此值同样按 memory_guard_mode 处理"""
+
+_MEMORY_WARN_COOLDOWN_S = 30.0
+"""warn 模式下同类告警的最小间隔（秒），防止逐帧检查刷爆日志"""
+
+_MEMORY_PRELOAD_SAFETY_FACTOR = 1.5
+"""加载前预检倍数：所需空闲内存 = 模型文件大小 × 该倍数"""
+
+_VIDEO_SEGMENT_MEMORY_MODE = "warn"
+"""视频分段内存守卫模式：单段估算内存 > 可用内存 × 0.5 时，
+
+warn（默认）先把段缩到最小，仍超限则告警并继续；enforce 返回失败；
+off 跳过该检查。对应 config.yaml ``inference.video_segment_memory_mode``。"""
 
 _MEMORY_SAMPLES = 3
-"""多次采样次数: 超阈值后连续采样 N 次取最小值，避免瞬时峰值误判"""
+"""多次采样次数: enforce 模式下超阈值后连续采样 N 次取最小值，避免瞬时峰值误判"""
 
 _MEMORY_SAMPLE_INTERVAL = 0.2
 """多次采样间隔 (秒): 每次采样之间的等待时间"""
+
+_VALID_MEMORY_MODES = ("off", "warn", "enforce")
+"""内存守卫合法模式；非法配置值回退到模块默认（warn）"""
 
 DEFAULT_SCALING_FACTOR = 0.9152
 """VAE 潜空间默认缩放因子，来自模型配置默认值，用于归一化/反归一化潜变量"""
@@ -218,19 +247,79 @@ def _get_memory_info_native() -> tuple[float, float] | None:
     return None
 
 
-def _load_memory_config() -> tuple[float, float]:
-    """从 config.yaml 加载内存检测配置
+@dataclass(frozen=True)
+class MemoryGuardConfig:
+    """一次内存守卫检查所用的配置快照。
+
+    每次检查都从 ``config.yaml`` 重新读取，因此改配置无需重启服务。
+    """
+
+    mode: str = _MEMORY_GUARD_MODE
+    threshold: float = _MEMORY_THRESHOLD
+    min_available_gb: float = _MEMORY_MIN_AVAILABLE_GB
+    warn_cooldown_s: float = _MEMORY_WARN_COOLDOWN_S
+    preload_mode: str = _MEMORY_PRELOAD_MODE
+    preload_safety_factor: float = _MEMORY_PRELOAD_SAFETY_FACTOR
+    video_segment_mode: str = _VIDEO_SEGMENT_MEMORY_MODE
+
+
+def _normalize_memory_mode(value: object, default: str) -> str:
+    """把配置值归一化为 off/warn/enforce；空值或非法值回退到默认。"""
+    text = str(value).strip().lower() if value is not None else ""
+    return text if text in _VALID_MEMORY_MODES else default
+
+
+def _load_memory_config() -> MemoryGuardConfig:
+    """从 config.yaml 加载内存守卫配置，读取失败时用模块默认值。
 
     Returns:
-        (threshold, min_available_gb) 元组，读取失败返回默认值
+        MemoryGuardConfig: 模式、阈值、下限、告警节流与预检设置。
     """
     try:
         from app.integrated_app.config import get_app_config
 
-        cfg = get_app_config()
-        return (cfg.inference.memory_threshold, cfg.inference.memory_min_available_gb)
+        inf = get_app_config().inference
+        return MemoryGuardConfig(
+            mode=_normalize_memory_mode(getattr(inf, "memory_guard_mode", None), _MEMORY_GUARD_MODE),
+            threshold=float(getattr(inf, "memory_threshold", _MEMORY_THRESHOLD)),
+            min_available_gb=float(getattr(inf, "memory_min_available_gb", _MEMORY_MIN_AVAILABLE_GB)),
+            warn_cooldown_s=float(getattr(inf, "memory_warn_cooldown_s", _MEMORY_WARN_COOLDOWN_S)),
+            preload_mode=_normalize_memory_mode(getattr(inf, "memory_preload_mode", None), _MEMORY_PRELOAD_MODE),
+            preload_safety_factor=float(getattr(inf, "memory_preload_safety_factor", _MEMORY_PRELOAD_SAFETY_FACTOR)),
+            video_segment_mode=_normalize_memory_mode(
+                getattr(inf, "video_segment_memory_mode", None), _VIDEO_SEGMENT_MEMORY_MODE
+            ),
+        )
     except Exception:
-        return (_MEMORY_THRESHOLD, _MEMORY_MIN_AVAILABLE_GB)
+        return MemoryGuardConfig()
+
+
+_memory_warn_last_at: dict[str, float] = {}
+
+
+def _warn_memory_throttled(key: str, message: str, cooldown_s: float) -> bool:
+    """按 key 节流输出内存告警。
+
+    Returns:
+        bool: 本次是否实际输出了日志（供调用方决定是否附带重型诊断）。
+    """
+    now = time.monotonic()
+    interval = max(0.0, float(cooldown_s or 0.0))
+    last = _memory_warn_last_at.get(key)
+    if last is not None and now - last < interval:
+        return False
+    _memory_warn_last_at[key] = now
+    logger.warning(message)
+    return True
+
+
+def _reclaim_memory() -> None:
+    """回收可释放的内存：GPU 缓存 + Python 堆 + 进程堆。"""
+    if is_gpu_device(None):
+        empty_gpu_cache()
+        gpu_synchronize()
+    gc.collect()
+    _force_release_memory()
 
 
 def _log_memory_diagnostics() -> None:
@@ -270,74 +359,92 @@ def _log_memory_diagnostics() -> None:
         logger.debug(f"[内存诊断] 诊断信息获取失败: {e}")
 
 
-def _check_memory(threshold: float | None = None, force_cleanup: bool = True) -> float:
-    """检查系统内存使用率，超过阈值立即清理并抛出异常
+def _check_memory(threshold: float | None = None, force_cleanup: bool = True, mode: str | None = None) -> float:
+    """检查系统内存使用率，并按 ``memory_guard_mode`` 决定告警还是终止。
 
-    改进策略:
-    1. 可配置阈值: 从 config.yaml 读取，支持运行时调整
-    2. Windows 原生 API: 使用 GlobalMemoryStatusEx 获取更准确的可用内存
-    3. 多次采样: 超阈值后连续采样 3 次取最小值，避免瞬时峰值误判
-    4. 绝对下限: 可用内存 < memory_min_available_gb 时同样终止
-    5. 详细诊断: 超阈值时自动记录内存分解信息
+    模式（``config.yaml`` 的 ``inference.memory_guard_mode``，可用 ``mode`` 参数临时覆盖）:
+    - ``off``: 不检查，直接返回当前使用率；
+    - ``warn``（默认）: 超阈值时告警并尝试回收内存，**不抛出异常**，任务继续；
+    - ``enforce``: 旧行为——清理并连续采样后仍超阈值则抛 ``MemoryError`` 终止任务。
+
+    超限判定（任一满足）:
+    1. 使用率 > ``memory_threshold``（默认 0.95）；
+    2. 可用内存 < ``memory_min_available_gb``（默认 2.0GB）。
 
     Args:
         threshold: 内存使用率阈值 (0-1)，None 则从 config.yaml 读取
-        force_cleanup: 是否在超阈值时强制清理所有模型
+        force_cleanup: 超限时是否尝试回收内存
+        mode: 覆盖配置的守卫模式（off/warn/enforce）
 
     Returns:
-        当前内存使用率 (0-1)
+        本次检查得到的内存使用率 (0-1)；psutil 不可用时返回 0.0
 
     Raises:
-        MemoryError: 内存使用率超过阈值
+        MemoryError: 仅 ``enforce`` 模式下，清理后仍超限时抛出
     """
     if not _HAS_PSUTIL:
         return 0.0
 
-    cfg_threshold, cfg_min_avail = _load_memory_config()
+    cfg = _load_memory_config()
     if threshold is None:
-        threshold = cfg_threshold
+        threshold = cfg.threshold
+    guard_mode = _normalize_memory_mode(mode, cfg.mode) if mode is not None else cfg.mode
 
     mem = _get_system_memory()
     usage = mem.percent / 100.0
     available_gb = mem.available / (1024**3)
 
-    if usage > threshold or available_gb < cfg_min_avail:
-        reason = (
-            f"使用率 {usage:.1%} > 阈值 {threshold:.0%}"
-            if usage > threshold
-            else f"可用 {available_gb:.1f}GB < 下限 {cfg_min_avail:.1f}GB"
+    if guard_mode == "off" or (usage <= threshold and available_gb >= cfg.min_available_gb):
+        return usage
+
+    reason = (
+        f"使用率 {usage:.1%} > 阈值 {threshold:.0%}"
+        if usage > threshold
+        else f"可用 {available_gb:.1f}GB < 下限 {cfg.min_available_gb:.1f}GB"
+    )
+
+    if guard_mode == "warn":
+        # 告警与回收都按 cooldown 节流：逐帧检查时避免每一帧都做 gc/empty_cache
+        warned = _warn_memory_throttled(
+            "usage",
+            f"[内存守卫/warn] {reason}（可用 {available_gb:.1f}GB / "
+            f"{mem.total / (1024**3):.1f}GB，任务继续；将尝试回收内存，"
+            f"改为 memory_guard_mode=enforce 才会终止任务）",
+            cfg.warn_cooldown_s,
         )
-        logger.warning(f"[内存] 超过阈值 ({reason})，执行清理后重试...")
-
-        if is_gpu_device(None):
-            empty_gpu_cache()
-            gpu_synchronize()
-        gc.collect()
-        _force_release_memory()
-
-        best_usage = usage
-        for i in range(_MEMORY_SAMPLES):
-            time.sleep(_MEMORY_SAMPLE_INTERVAL)
-            sample_mem = _get_system_memory()
-            sample_usage = sample_mem.percent / 100.0
-
-            if sample_usage < best_usage:
-                best_usage = sample_usage
-            logger.debug(f"[内存] 采样 {i+1}/{_MEMORY_SAMPLES}: " f"使用率={sample_usage:.1%}, 最佳={best_usage:.1%}")
-
-        final_mem = _get_system_memory()
-        available_gb = final_mem.available / (1024**3)
-
-        if best_usage > threshold or available_gb < cfg_min_avail:
+        if warned:
+            if force_cleanup:
+                _reclaim_memory()
             _log_memory_diagnostics()
-            raise MemoryError(
-                f"内存使用率 {best_usage:.1%} 超过阈值 {threshold:.0%}，"
-                f"可用: {available_gb:.1f}GB / {final_mem.total/1024**3:.1f}GB。"
-                f"必须立即终止模型！"
-            )
+        return usage
 
-        logger.info(f"[内存] 清理后恢复: 使用率={best_usage:.1%}, 可用={available_gb:.1f}GB")
+    # enforce: 旧行为（清理 -> 连续采样 -> 仍超限则终止）
+    logger.warning(f"[内存] 超过阈值 ({reason})，执行清理后重试...")
+    if force_cleanup:
+        _reclaim_memory()
 
+    best_usage = usage
+    for i in range(_MEMORY_SAMPLES):
+        time.sleep(_MEMORY_SAMPLE_INTERVAL)
+        sample_mem = _get_system_memory()
+        sample_usage = sample_mem.percent / 100.0
+
+        if sample_usage < best_usage:
+            best_usage = sample_usage
+        logger.debug(f"[内存] 采样 {i + 1}/{_MEMORY_SAMPLES}: 使用率={sample_usage:.1%}, 最佳={best_usage:.1%}")
+
+    final_mem = _get_system_memory()
+    available_gb = final_mem.available / (1024**3)
+
+    if best_usage > threshold or available_gb < cfg.min_available_gb:
+        _log_memory_diagnostics()
+        raise MemoryError(
+            f"内存使用率 {best_usage:.1%} 超过阈值 {threshold:.0%}，"
+            f"可用: {available_gb:.1f}GB / {final_mem.total / 1024**3:.1f}GB。"
+            f"必须立即终止模型！"
+        )
+
+    logger.info(f"[内存] 清理后恢复: 使用率={best_usage:.1%}, 可用={available_gb:.1f}GB")
     return usage
 
 
@@ -351,56 +458,69 @@ def _estimate_model_size_gb(checkpoint_path: str) -> float:
 
 
 def _check_memory_before_load(checkpoint_path: str, label: str = "模型") -> None:
-    """加载模型前检查是否有足够内存
+    """加载模型前的可用内存预检（模式由 ``memory_preload_mode`` 控制）。
 
-    估算模型大小并检查当前可用内存是否足够。
-    如果可用内存不足模型大小的 1.5 倍 (考虑 dtype 转换开销)，抛出异常。
-    使用可配置阈值和统一内存获取函数提高准确性。
+    判定条件（任一不满足即视为预检失败）:
+    1. 使用率 ≤ ``memory_threshold``；
+    2. 可用内存 ≥ ``memory_min_available_gb``；
+    3. 可用内存 ≥ 模型文件大小 × ``memory_preload_safety_factor``（默认 1.5，
+       为 dtype 转换/反量化留余量）。
+
+    模式:
+    - ``off``: 跳过预检；
+    - ``warn``（默认）: 不满足只记告警，继续加载（真实 OOM 交由运行期兜底）；
+    - ``enforce``: 不满足则抛 ``MemoryError`` 拒绝加载（旧行为）。
 
     Args:
         checkpoint_path: 模型文件路径
         label: 模型标签 (用于日志)
 
     Raises:
-        MemoryError: 可用内存不足
+        MemoryError: 仅 ``enforce`` 模式下不满足条件时抛出
     """
     if not _HAS_PSUTIL:
         return
 
-    cfg_threshold, cfg_min_avail = _load_memory_config()
+    cfg = _load_memory_config()
+    if cfg.preload_mode == "off":
+        logger.debug(f"[内存预检] memory_preload_mode=off，跳过 {label} 预检")
+        return
+
     model_size_gb = _estimate_model_size_gb(checkpoint_path)
     mem = _get_system_memory()
     available_gb = mem.available / (1024**3)
     usage = mem.percent / 100.0
-
-    required_gb = model_size_gb * 1.5
+    required_gb = model_size_gb * cfg.preload_safety_factor
 
     logger.info(
-        f"[内存预检] {label}: 文件={model_size_gb:.2f}GB, "
-        f"需要>={required_gb:.1f}GB, 可用={available_gb:.1f}GB, "
-        f"当前使用率={usage:.1%}"
+        f"[内存预检/{cfg.preload_mode}] {label}: 文件={model_size_gb:.2f}GB, "
+        f"需要>={required_gb:.1f}GB (×{cfg.preload_safety_factor:.2f}), "
+        f"可用={available_gb:.1f}GB, 当前使用率={usage:.1%}"
     )
 
-    if usage > cfg_threshold:
-        raise MemoryError(
-            f"内存使用率 {usage:.1%} 已超过阈值 {cfg_threshold:.0%}，"
-            f"无法加载 {label} ({model_size_gb:.2f}GB)。"
-            f"可用: {available_gb:.1f}GB"
-        )
-
-    if available_gb < cfg_min_avail:
-        raise MemoryError(
-            f"可用内存 {available_gb:.1f}GB 低于下限 {cfg_min_avail:.1f}GB，"
-            f"无法加载 {label} ({model_size_gb:.2f}GB)。"
-            f"当前使用率: {usage:.1%}"
-        )
-
+    problems: list[str] = []
+    if usage > cfg.threshold:
+        problems.append(f"内存使用率 {usage:.1%} 超过阈值 {cfg.threshold:.0%}（可用 {available_gb:.1f}GB）")
+    if available_gb < cfg.min_available_gb:
+        problems.append(f"可用内存 {available_gb:.1f}GB 低于下限 {cfg.min_available_gb:.1f}GB")
     if available_gb < required_gb:
-        raise MemoryError(
-            f"可用内存 {available_gb:.1f}GB 不足以加载 {label} "
-            f"(需要 {required_gb:.1f}GB, 文件 {model_size_gb:.2f}GB)。"
-            f"当前使用率: {usage:.1%}"
+        problems.append(
+            f"可用内存 {available_gb:.1f}GB 不足以加载 {label}（需要 {required_gb:.1f}GB，文件 {model_size_gb:.2f}GB）"
         )
+
+    if not problems:
+        return
+
+    message = "；".join(problems)
+    if cfg.preload_mode == "enforce":
+        raise MemoryError(f"{message}。已拒绝加载 {label}（memory_preload_mode=enforce）")
+
+    _warn_memory_throttled(
+        f"preload:{label}",
+        f"[内存预检/warn] {message}；仍继续加载 {label}"
+        f"（memory_preload_mode=warn，若真实 OOM 请降分辨率或加大 blocks_to_swap）",
+        cfg.warn_cooldown_s,
+    )
 
 
 def _log_memory(tag: str = ""):

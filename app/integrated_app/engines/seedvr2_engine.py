@@ -802,8 +802,8 @@ class SeedVR2Engine(
         - 使用 assign=True 加载权重 (避免额外拷贝)
         - 逐个转换 dtype 避免内存翻倍
         - BlockSwap 参数通过显式参数传入 (从 inference 配置段读取，如 blocks_to_swap=32)
-        - 每个关键步骤检查内存，超 90% 立即终止
-        - 加载前预检: 估算模型大小，确认可用内存足够
+        - 每个关键步骤检查内存（memory_guard_mode：warn 告警继续 / enforce 终止 / off 关闭）
+        - 加载前预检: 估算模型大小与可用内存（memory_preload_mode：warn 告警继续 / enforce 拒绝 / off 跳过）
 
         内存峰值估算 (3B fp16 -> bf16):
         - state_dict 加载: ~6GB (fp16)
