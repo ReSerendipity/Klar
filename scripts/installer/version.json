@@ -1,6 +1,6 @@
 {
-  "version": "1.9.1",
-  "release_date": "2026-11-18",
+  "version": "2.0.3",
+  "release_date": "2026-11-29",
   "minimum_shell_version": "1.0.0",
-  "changelog": "1.9.1：修复桌面安装包未携带 configs_3b/configs_7b 的问题——构建脚本把两个模型配置目录复制到安装卷根，避免启动时报 Config file not found: configs_3b/config.json。"
+  "changelog": "2.0.3：修复 Issue #211 的 AppData 启动崩溃与下载/运行环境/清单/水印问题。"
 }

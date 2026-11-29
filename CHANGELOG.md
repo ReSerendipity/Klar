@@ -6,7 +6,7 @@
 
 > 2026 Q3 及更早版本已分片到 [CHANGELOG-2026-Q3.md](CHANGELOG-2026-Q3.md)（C 轨，单片 ≤128 KiB）。
 
-## [Unreleased]
+## [2.0.3] - 2026-11-29
 
 ### Fixed
 
