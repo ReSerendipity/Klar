@@ -305,7 +305,8 @@ def _warn_memory_throttled(key: str, message: str, cooldown_s: float) -> bool:
     """
     now = time.monotonic()
     interval = max(0.0, float(cooldown_s or 0.0))
-    if now - _memory_warn_last_at.get(key, 0.0) < interval:
+    last = _memory_warn_last_at.get(key)
+    if last is not None and now - last < interval:
         return False
     _memory_warn_last_at[key] = now
     logger.warning(message)
