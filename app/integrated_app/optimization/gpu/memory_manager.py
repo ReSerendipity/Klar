@@ -18,7 +18,7 @@
 关键约束:
     - SeedVR2 仅支持 NVIDIA CUDA GPU，不支持 CPU/MPS 推理
     - I/O 组件（embedding、norm 等）不应被卸载到 CPU（可配置）
-    - 内存超过 90% 时必须立即终止相关推理
+    - 内存守卫由 inference.memory_guard_mode 控制：默认 warn 仅告警并回收内存，enforce 才终止推理
 """
 
 import gc

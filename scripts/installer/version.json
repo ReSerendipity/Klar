@@ -2,5 +2,5 @@
   "version": "2.0.3",
   "release_date": "2026-11-29",
   "minimum_shell_version": "1.0.0",
-  "changelog": "2.0.3：修复 Issue #211 的 AppData 启动崩溃与下载/运行环境/清单/水印问题。"
+  "changelog": "2.0.3：修复 Issue #211，并新增可配置内存守卫（默认 warn，不再因内存阈值直接截断任务）。"
 }

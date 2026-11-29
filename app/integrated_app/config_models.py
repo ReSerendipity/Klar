@@ -440,8 +440,13 @@ class InferenceConfig(BaseModel):
         enable_debug: 是否启用调试输出。
         fp8_enabled: 是否启用 FP8 推理（兼容字段，引擎通过原始字典读取）。
         distilled_mode: 是否使用蒸馏模式（兼容字段）。
-        memory_threshold: 内存使用率阈值 (0.5-0.99)，超过此值终止推理。
-        memory_min_available_gb: 绝对可用内存下限 (GB)，低于此值同样终止推理。
+        memory_guard_mode: 系统内存守卫模式，off / warn（默认，仅告警）/ enforce（超阈值终止）。
+        memory_threshold: 内存使用率阈值 (0.5-0.99)，超过后按 memory_guard_mode 处理。
+        memory_min_available_gb: 绝对可用内存下限 (GB)，低于此值同样按 memory_guard_mode 处理。
+        memory_warn_cooldown_s: warn 模式下同类告警的最小间隔（秒），防止逐帧刷日志。
+        memory_preload_mode: 加载前内存预检模式，off / warn（默认，仅告警）/ enforce（拒绝加载）。
+        memory_preload_safety_factor: 预检所需空闲内存 = 模型文件大小 × 该倍数。
+        video_segment_memory_mode: 视频单段内存守卫模式，off / warn（默认，仅告警）/ enforce（拒绝任务）。
         torch_compile: 分阶段编译设置，见 ``TorchCompileSettings``（dit / vae 各自 enabled/mode/
             backend/fullgraph/dynamic）。旧的顶层扁平写法仍被引擎接受并视为两阶段同时生效。
     """
@@ -473,10 +478,36 @@ class InferenceConfig(BaseModel):
     force_reload_dit: bool = False
     torch_compile: TorchCompileSettings = Field(default_factory=TorchCompileSettings)
     """torch.compile 分阶段设置（dit / vae 各自独立开关），默认全部关闭。"""
+    memory_guard_mode: Literal["off", "warn", "enforce"] = "warn"
+    """系统内存守卫模式。
+
+    - ``off``：完全不检查系统内存；
+    - ``warn``（默认）：超阈值仅记录告警并尝试回收内存，任务继续；
+    - ``enforce``：旧行为——清理并多次采样后仍超阈值则抛 ``MemoryError`` 终止任务。
+    """
     memory_threshold: float = Field(0.95, ge=0.5, le=0.99)
-    """内存使用率阈值 (0.5-0.99)，超过此值终止推理，防止系统卡死"""
+    """内存使用率阈值 (0.5-0.99)，超过后按 ``memory_guard_mode`` 处理"""
     memory_min_available_gb: float = Field(2.0, ge=0.5, le=64.0)
-    """绝对可用内存下限 (GB)，低于此值同样终止推理"""
+    """绝对可用内存下限 (GB)，低于此值同样按 ``memory_guard_mode`` 处理"""
+    memory_warn_cooldown_s: float = Field(30.0, ge=1.0, le=600.0)
+    """warn 模式下同类内存告警的最小间隔（秒），避免逐帧检查刷爆日志"""
+    memory_preload_mode: Literal["off", "warn", "enforce"] = "warn"
+    """加载模型前的可用内存预检模式。
+
+    - ``off``：跳过预检；
+    - ``warn``（默认）：不满足条件仅告警，继续加载（真实 OOM 交运行期兜底）；
+    - ``enforce``：不满足条件即抛 ``MemoryError`` 拒绝加载（旧行为）。
+    """
+    memory_preload_safety_factor: float = Field(1.5, ge=1.0, le=3.0)
+    """加载前预检所需空闲内存 = 模型文件大小 × 该倍数（为 dtype 转换/反量化留余量）"""
+    video_segment_memory_mode: Literal["off", "warn", "enforce"] = "warn"
+    """视频分段前的单段内存守卫模式。
+
+    单段估算内存超过可用内存 50% 时：
+    - ``off``：跳过检查，不收缩段大小；
+    - ``warn``（默认）：先把段缩到最小，仍超限仅告警并继续；
+    - ``enforce``：仍超限则返回任务失败（旧行为）。
+    """
     max_output_side: int = Field(6144, ge=0)
     """输出长边服务端硬上限（像素），0 表示不限制。
 

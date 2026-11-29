@@ -129,8 +129,9 @@ start.bat
 - 应用必须独立运行，不依赖 ComfyUI 运行时
 - WebUI 设置应与 `config.yaml` 配置一一对应
 - 默认参数应尽量与 `config.yaml` 默认值一致
-- 模型加载前要做内存预检，可用内存至少为模型大小的 1.5 倍
-- 内存使用超过 95%（`memory_threshold`）时应立即终止相关推理
+- 模型加载前要做内存预检，可用内存至少为模型大小的 1.5 倍（`memory_preload_safety_factor`）；默认 `memory_preload_mode=warn` 仅告警，`enforce` 才拒绝加载
+- 系统内存守卫默认 `memory_guard_mode=warn`：超 95%（`memory_threshold`）或可用低于下限仅告警并回收，任务继续；`enforce` 才终止推理
+- 视频分段前单段内存超过可用内存 50% 时先自动缩段；仍超限时默认 `video_segment_memory_mode=warn` 仅告警并继续，`enforce` 才返回任务失败
 - I/O 组件不应被卸载到 CPU RAM
 - Windows 批处理脚本应避免中文，尽量保持 ASCII 英文
 

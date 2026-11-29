@@ -47,6 +47,19 @@ inference:
   # 两倍模式算出的分辨率超过它则钳位。0 = 不限制。
   max_output_side: 6144
   memory_threshold: 0.95
+  # 系统内存守卫：off=不检查；warn=超阈值仅告警并回收，任务继续（默认）；
+  # enforce=超阈值终止任务（旧行为）
+  memory_guard_mode: warn
+  # warn 模式同类告警的最小间隔（秒），避免逐帧检查刷日志
+  memory_warn_cooldown_s: 30.0
+  # 模型加载前内存预检：off=跳过；warn=不满足仅告警并继续加载（默认）；
+  # enforce=不满足拒绝加载
+  memory_preload_mode: warn
+  # 预检所需空闲内存 = 模型文件大小 × 该倍数（为 dtype 转换/反量化留余量）
+  memory_preload_safety_factor: 1.5
+  # 视频分段内存守卫：单段估算内存 > 可用内存 50% 时
+  # off=跳过检查；warn=缩段后仍超限仅告警并继续（默认）；enforce=返回任务失败（旧行为）
+  video_segment_memory_mode: warn
   offload_device: cpu
   prepend_frames: 0
   resolution: 2048

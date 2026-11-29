@@ -28,10 +28,12 @@ from app.integrated_app.engines._memory_utils import (
     _cleanup_cuda_cache,
     _DivisibleCrop,
     _force_release_memory,
+    _load_memory_config,
     _log_memory,
     _NaResize,
     _RearrangeTCHW2CTHW,
     _tensor_to_uint8_np,
+    _warn_memory_throttled,
     build_dit_load_signature,
 )
 from app.integrated_app.exceptions import InferenceCancelledError
@@ -278,23 +280,35 @@ class _VideoPipelineMixin:
             )
             segment_overlap = seg_overlap
 
-            # 内存保护: 校验单段内存不超过可用内存安全比例
+            # 内存保护: 校验单段内存不超过可用内存安全比例。
+            # 默认 warn：先自动缩段，仍超限只告警并继续；enforce 才返回失败（旧行为）。
+            mem_cfg = _load_memory_config()
+            seg_guard_mode = mem_cfg.video_segment_mode
             seg_mem_gb = self._estimate_segment_memory(segment_size, eff_h, eff_w)
             avail_ram_gb = self._available_ram_gb()
             safe_budget_gb = avail_ram_gb * 0.5
-            if seg_mem_gb > safe_budget_gb:
+            if seg_guard_mode != "off" and seg_mem_gb > safe_budget_gb:
                 # 逐级缩小段大小 (每级减 4, 保持 VAE 时间对齐)
                 while segment_size > 5 and seg_mem_gb > safe_budget_gb:
                     segment_size = max(1, segment_size - 4)
                     seg_mem_gb = self._estimate_segment_memory(segment_size, eff_h, eff_w)
                 if seg_mem_gb > safe_budget_gb:
-                    return RestoreResult(
-                        success=False,
-                        error=(
-                            f"视频分辨率过高，单段处理需约 {seg_mem_gb:.1f}GB 内存，"
-                            f"但可用内存仅 {avail_ram_gb:.1f}GB，无法安全处理"
-                        ),
+                    message = (
+                        f"视频分辨率过高，单段处理需约 {seg_mem_gb:.1f}GB 内存，"
+                        f"但可用内存仅 {avail_ram_gb:.1f}GB，无法安全处理"
                     )
+                    if seg_guard_mode == "enforce":
+                        return RestoreResult(
+                            success=False,
+                            error=message,
+                        )
+                    _warn_memory_throttled(
+                        "video_segment",
+                        f"[视频分段内存/warn] {message}；继续按 {segment_size} 帧/段处理"
+                        f"（video_segment_memory_mode=warn，设为 enforce 才拒绝任务）",
+                        mem_cfg.warn_cooldown_s,
+                    )
+            segment_overlap = self._effective_segment_overlap(segment_size, seg_overlap)
             logger.info(
                 f"分段流式处理: 每段 {segment_size} 帧, 重叠 {segment_overlap} 帧, " f"单段估算内存 {seg_mem_gb:.1f}GB"
             )
@@ -997,6 +1011,12 @@ class _VideoPipelineMixin:
         if n <= 1:
             return 1
         return ((n - 1) // TEMPORAL_ALIGN_MULTIPLE) * TEMPORAL_ALIGN_MULTIPLE + 1
+
+    @staticmethod
+    def _effective_segment_overlap(segment_size: int, overlap: int) -> int:
+        """将段间重叠钳制到 [0, segment_size - 1]，避免读取缓冲不解码新帧。"""
+        segment_size = max(1, int(segment_size))
+        return min(max(0, int(overlap)), segment_size - 1)
 
     def _available_ram_gb(self) -> float:
         """获取当前可用系统内存 (GB)

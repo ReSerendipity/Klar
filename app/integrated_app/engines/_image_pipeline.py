@@ -90,7 +90,8 @@ class _ImagePipelineMixin:
         阶段3: 加载VAE → 解码 → 销毁VAE
         阶段4: 后处理 (无模型)
 
-        任何时刻 RAM 中最多只有一个大模型，内存超过 90% 立即终止
+        任何时刻 RAM 中最多只有一个大模型；内存守卫默认只告警（memory_guard_mode=warn），
+        enforce 模式才在超阈值时终止
 
         Args:
             image_path: 输入图像路径
