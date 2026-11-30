@@ -4,7 +4,7 @@
 //! - 资产：`SeedVR2-Setup-v{version}.exe`（不是 app-v*.zip）
 //! - 安装：下载 + SHA256 校验后静默运行 NSIS `/S`；安装器自带 KillRunning
 //!   宏会杀掉运行中的壳与 Python 子进程，再覆盖安装（runtime/model/data 保留）
-//! - 因此壳无法在安装后发事件——用户需手动重开应用；旧式的自动重启/回滚不适用
+//! - 安装器以 `/S /RELAUNCH` 静默覆盖安装，完成后自动拉起应用；旧式的增量换载/回滚已移除
 //!
 //! 事件契约（前端桥接层 `desktop-bridge.js` 消费）：
 //! - `update-available` [`UpdateInfo`] —— 发现新版本
@@ -308,7 +308,7 @@ async fn fetch_latest_release(
         .ok_or_else(|| anyhow!("未找到任何已发布版本"))
 }
 
-/// 从 release assets 解析 `app-v{ver}.zip`（下载地址、大小、.sha256 资产地址）
+/// 从 release assets 解析 `SeedVR2-Setup-v{ver}.exe`（下载地址、大小、.sha256 资产地址）
 fn resolve_assets(release: &GhRelease) -> Result<(String, u64, String)> {
     let version = normalize_version(&release.tag_name);
     let exe_name = ASSET_TEMPLATE.replace("{version}", &version);

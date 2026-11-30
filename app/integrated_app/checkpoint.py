@@ -31,6 +31,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -148,7 +149,30 @@ class TaskCheckpoint:
                 data["created_at"] = old.get("created_at", time.time())
             except Exception:
                 pass
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        payload = json.dumps(data, ensure_ascii=False, indent=2)
+        temp_path: Path | None = None
+        try:
+            # 同目录临时文件保证 os.replace 不会跨文件系统；失败时旧 checkpoint 保持完整。
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=path.parent,
+                prefix=f".{path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as handle:
+                temp_path = Path(handle.name)
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp_path, path)
+        except BaseException:
+            if temp_path is not None:
+                try:
+                    temp_path.unlink(missing_ok=True)
+                except OSError as cleanup_error:
+                    logger.warning(f"清理 checkpoint 临时文件失败 {temp_path}: {cleanup_error}")
+            raise
         logger.debug(f"Checkpoint 已保存: {task_id} ({len(completed_files)}/{total})")
 
     def load_checkpoint(self, task_id: str) -> dict[str, Any] | None:

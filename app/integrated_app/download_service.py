@@ -58,6 +58,7 @@ CATALOG_FILENAME = "downloads_catalog.json"
 RUNTIME_META_NAME = "RUNTIME.json"
 
 DEFAULT_RELEASE_BASE = "https://github.com/ReSerendipity/SeedVR2-Turbo/releases/download"
+STALE_PART_TTL_SECONDS = 7 * 24 * 60 * 60
 
 ProgressCb = Callable[[str, float, str], None]  # (stage, ratio 0..1, message)
 
@@ -252,6 +253,27 @@ def _sha256(path: str) -> str:
     return digest.hexdigest()
 
 
+def _cleanup_stale_parts(directory: str, max_age_seconds: float = STALE_PART_TTL_SECONDS) -> int:
+    """删除目录中超过 TTL 的 ``*.part``，保留新鲜断点和所有正式文件。"""
+    if max_age_seconds <= 0:
+        return 0
+    cutoff = time.time() - max_age_seconds
+    removed = 0
+    try:
+        entries = os.scandir(directory)
+    except OSError:
+        return removed
+    with entries:
+        for entry in entries:
+            try:
+                if entry.name.endswith(".part") and entry.is_file() and entry.stat().st_mtime < cutoff:
+                    os.unlink(entry.path)
+                    removed += 1
+            except OSError:
+                continue
+    return removed
+
+
 def _download_file(
     url: str,
     target: str,
@@ -259,6 +281,7 @@ def _download_file(
     stage: str = "download",
     should_cancel: Callable[[], bool] | None = None,
 ) -> None:
+    _cleanup_stale_parts(os.path.dirname(target) or ".")
     part = target + ".part"
     resume = os.path.getsize(part) if os.path.exists(part) else 0
     headers = {"User-Agent": "SeedVR2Turbo-Desktop"}
@@ -560,6 +583,7 @@ def install_model(
 
     if should_cancel and should_cancel():
         raise InterruptedError("已取消")
+    _cleanup_stale_parts(model_root(config))
     report("download", 0.0, f"下载 {model_size}/{precision}")
     module.download_model(
         model_size=model_size,

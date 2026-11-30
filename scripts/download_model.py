@@ -47,6 +47,7 @@ import os
 import re
 import shutil
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -57,6 +58,7 @@ CancelCb = Callable[[], bool]
 # 模型下载线路：auto=按文件默认路由；cn=优先 ModelScope；intl=优先 HuggingFace。
 DOWNLOAD_SOURCES = ("auto", "cn", "intl")
 _HF_BASE = "https://huggingface.co"
+_STALE_PART_TTL_SECONDS = 7 * 24 * 60 * 60
 
 
 # 各模型尺寸对应的权重文件名（与 config.yaml model.models.<size> 保持一致）
@@ -210,6 +212,22 @@ def _http_download(
                     if progress_cb:
                         progress_cb((written / total) if total else 0.0, label or target.name)
     os.replace(part, target)
+
+
+def _cleanup_stale_parts(save_dir: Path, max_age_seconds: float = _STALE_PART_TTL_SECONDS) -> int:
+    """删除下载目录中超过 TTL 的 ``*.part``，从不触碰正式权重文件。"""
+    if max_age_seconds <= 0:
+        return 0
+    cutoff = time.time() - max_age_seconds
+    removed = 0
+    for part in save_dir.glob("*.part"):
+        try:
+            if part.is_file() and part.stat().st_mtime < cutoff:
+                part.unlink()
+                removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def _download_file(
@@ -423,6 +441,7 @@ def download_model(
 
     save_path = Path(save_dir)
     save_path.mkdir(parents=True, exist_ok=True)
+    _cleanup_stale_parts(save_path)
 
     print(f"HuggingFace 源: {repo_id} ｜ Comfy-Org 量化源: {_COMFY_ORG_REPO}@ModelScope")
     print(f"保存目录: {save_path.resolve()}")
@@ -543,17 +562,17 @@ def write_download_sidecars(save_dir: Path, files: list[str], sources: dict[str,
         print(f"  [sidecar] 已写入: {written}")
 
 
-def _load_expected_hashes(config_path: Path) -> dict[str, str]:
-    """从 config.yaml 收集「文件名 → 期望 sha256」映射。
+def _load_expected_hashes(config_path: Path) -> dict[str, list[str]]:
+    """从 config.yaml 收集「文件名 → 可接受 sha256 候选」映射。
 
-    遍历 model.models 各条目，收集主权重（fp16/fp8）与共享组件
-    （vae / pos_emb / neg_emb）的期望哈希。
+    同一权重的 numz / Comfy-Org 命名对应不同字节，主哈希与 ``_alt``
+    哈希任一命中均应通过。候选统一小写并按首次出现顺序去重。
 
     Args:
         config_path: config.yaml 路径。
 
     Returns:
-        dict: 文件名到期望哈希的映射（缺失字段的文件不进入映射）。
+        dict: 文件名到期望哈希候选列表的映射（缺失字段的文件不进入映射）。
     """
     import yaml
 
@@ -561,24 +580,32 @@ def _load_expected_hashes(config_path: Path) -> dict[str, str]:
         print(f"  [警告] 未找到 {config_path}，跳过 SHA256 校验")
         return {}
 
+    root = Path(__file__).resolve().parent.parent
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from app.integrated_app.utils.weight_names import weight_hash_candidates
+
     with open(config_path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
 
-    hash_pairs = tuple((key, f"sha256_{prec}") for prec, key in _PRECISION_CONFIG_KEYS.items()) + (
-        ("vae_checkpoint", "sha256_vae"),
-        ("pos_emb", "sha256_pos_emb"),
-        ("neg_emb", "sha256_neg_emb"),
+    name_suffixes = tuple((key, prec) for prec, key in _PRECISION_CONFIG_KEYS.items()) + (
+        ("vae_checkpoint", "vae"),
+        ("pos_emb", "pos_emb"),
+        ("neg_emb", "neg_emb"),
     )
-    hashes: dict[str, str] = {}
+    hashes: dict[str, list[str]] = {}
     for entry in ((cfg.get("model") or {}).get("models") or {}).values():
         if not isinstance(entry, dict):
             continue
-        for name_key, hash_key in hash_pairs:
+        for name_key, suffix in name_suffixes:
             name = entry.get(name_key)
-            expected = entry.get(hash_key)
-            if name and expected:
-                hashes[str(name)] = str(expected)
-    return hashes
+            if not name:
+                continue
+            candidates = hashes.setdefault(str(name), [])
+            for expected in weight_hash_candidates(entry, suffix):
+                if expected not in candidates:
+                    candidates.append(expected)
+    return {name: candidates for name, candidates in hashes.items() if candidates}
 
 
 def _sha256_of(path: Path) -> str:
@@ -617,13 +644,13 @@ def verify_downloaded_hashes(save_dir: Path, files: list[str], config_path: Path
         if not target.exists() or target.stat().st_size == 0:
             continue  # 缺失文件已由存在性检查负责报错
         actual = _sha256_of(target)
-        if actual.lower() != expected.lower():
+        if actual.lower() not in expected:
             # MLOps P2-5：校验失败立即删除残缺文件——防止重跑时旧坏文件被续传
             # 逻辑当作「已下载」跳过、或残留在 model/ 目录（加载侧 verify_model_files 为双保险）
             target.unlink(missing_ok=True)
             raise RuntimeError(
                 f"SHA256 校验失败: {filename}\n"
-                f"  期望: {expected}\n"
+                f"  期望: {', '.join(expected)}\n"
                 f"  实际: {actual}\n"
                 f"该文件可能在下载或镜像过程中损坏，已删除损坏文件，请重新下载。"
             )

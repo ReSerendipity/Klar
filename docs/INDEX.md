@@ -52,8 +52,8 @@
 | [`release-governance.md`](release-governance.md) | 发布 / 回滚 / SLA 规范 | 现行 | 2026-11-10 |
 | [`rollback_sop.md`](rollback_sop.md) | 回滚 SOP（自动化回滚 / 版本化回滚） | 现行 | 2026-11-10 |
 | [`SRE_RUNBOOK.md`](SRE_RUNBOOK.md) | SRE 运行手册（SLA / SLO / 回滚 / 灾难恢复演练） | 现行 | 2026-11-10 |
-| [`增量更新发布手册.md`](增量更新发布手册.md) | 小版本增量更新发布 SOP（示例版本号 v1.5.3 / v1.5.7 为历史实操） | 现行 | 2026-11-10 |
-| [`发布与分发-单文件安装包.md`](发布与分发-单文件安装包.md) | 单文件安装包 + 环境/模型自助下载（2026-10-31 定案的现行分发形态） | WIP | 2026-11-10 |
+| [`增量更新发布手册.md`](增量更新发布手册.md) | 小版本增量更新发布 SOP（历史：`app-v*.zip` 路线已移除） | Superseded | 2026-11-29 |
+| [`发布与分发-单文件安装包.md`](发布与分发-单文件安装包.md) | 单文件安装包 + 环境/模型自助下载（2026-10-31 定案的现行分发形态） | 现行 | 2026-11-29 |
 | [`用户手册.md`](用户手册.md) | 最终用户手册（安装 / 使用 / FAQ） | 现行 | 2026-11-10 |
 | [`开发者指南.md`](开发者指南.md) | 开发者指南（本地起服务、改代码、跑测试） | 现行 | 2026-11-10 |
 | [`桌面应用分发全流程指南.md`](桌面应用分发全流程指南.md) | AI 应用桌面化分发全流程复盘（历史：多文件分卷时代） | 历史 | 2026-11-10 |
@@ -78,7 +78,7 @@
 | [`adr/0001-json-locales-no-gettext.md`](adr/0001-json-locales-no-gettext.md) | ADR-0001：i18n 采用 JSON 词表（无 gettext 体系） | 现行 | 2026-11-10 |
 | [`adr/0002-test-layering-actual.md`](adr/0002-test-layering-actual.md) | ADR-0002：测试分层实测（pytest specs + Playwright） | 现行 | 2026-11-10 |
 | [`adr/0003-tauri-desktop-shell-migration.md`](adr/0003-tauri-desktop-shell-migration.md) | ADR-0003：对外分发形态采用 Tauri v2 桌面壳（追溯记录） | 现行 | 2026-11-10 |
-| [`adr/0004-incremental-updater-trust-root.md`](adr/0004-incremental-updater-trust-root.md) | ADR-0004：应用代码增量更新器与分层发布信任根（追溯记录） | 现行 | 2026-11-10 |
+| [`adr/0004-incremental-updater-trust-root.md`](adr/0004-incremental-updater-trust-root.md) | ADR-0004：应用代码增量更新器与分层发布信任根（追溯记录；已由完整安装包方案取代） | Superseded | 2026-11-29 |
 | [`adr/0005-event-bus-vs-progress-listeners.md`](adr/0005-event-bus-vs-progress-listeners.md) | ADR-0005：事件总线不引入 EventBus（保留现有双层结构） | 现行 | 2026-11-10 |
 | [`adr/0006-gaussian-blend-not-adopted.md`](adr/0006-gaussian-blend-not-adopted.md) | ADR-0006：不引入 Gaussian 混合分块（tile 融合由上游 raised-cosine 负责） | 现行 | 2026-11-10 |
 

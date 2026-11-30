@@ -36,6 +36,7 @@ import os
 import shutil
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from app.integrated_app.bad_case_retry import (
     FailureType,
@@ -535,6 +536,17 @@ def create_db_progress_persister(
         fut.add_done_callback(_consume)
 
     return persist
+
+
+def _checkpoint_output_exists(output_path: object) -> bool:
+    """断点记录中的成品必须是非空字符串且指向非空普通文件。"""
+    if not isinstance(output_path, str) or not output_path.strip():
+        return False
+    try:
+        path = Path(output_path)
+        return path.is_file() and path.stat().st_size > 0
+    except (OSError, ValueError):
+        return False
 
 
 def create_batch_item(path: str) -> dict:
@@ -1257,29 +1269,33 @@ async def process_batch_background(
             # 验证文件指纹（大小 + 修改时间）是否一致
             current_fp = _file_fingerprint(media_path)
             if fp.get("size", 0) == current_fp.get("size", 0) and fp.get("mtime", 0) == current_fp.get("mtime", 0):
-                logger.debug(f"断点续跑：跳过已结束文件 {media_path}")
-                completed += 1
-                task_state_store.update_cached(batch_id, completed=completed)
-                # 为跳过的文件创建结果项
-                task_item = create_batch_item(media_path)
-                task_item["status"] = "completed"
-                task_item["output_path"] = fp.get("output_path", "")
-                results.append(task_item)
-                # P1-7：逐文件即时落库，崩溃/重启不再丢失已完成文件的账目
-                skip_geometry = _probe_media_geometry(media_path, media_type)
-                await history_db.add_record(
-                    HistoryRecord(
-                        task_type=media_type,
-                        input_file=media_path,
-                        model_size=use_model_size,
-                        status="completed",
-                        output_file=fp.get("output_path", ""),
-                        input_width=skip_geometry[0] if skip_geometry else 0,
-                        input_height=skip_geometry[1] if skip_geometry else 0,
-                        input_duration_sec=skip_geometry[2] if skip_geometry else 0.0,
+                if not _checkpoint_output_exists(fp.get("output_path")):
+                    logger.warning(f"断点续跑：成品缺失或为空，重新处理 {media_path}")
+                    completed_files_list = [item for item in completed_files_list if item.get("path") != media_path]
+                else:
+                    logger.debug(f"断点续跑：跳过已结束文件 {media_path}")
+                    completed += 1
+                    task_state_store.update_cached(batch_id, completed=completed)
+                    # 为跳过的文件创建结果项
+                    task_item = create_batch_item(media_path)
+                    task_item["status"] = "completed"
+                    task_item["output_path"] = fp.get("output_path", "")
+                    results.append(task_item)
+                    # P1-7：逐文件即时落库，崩溃/重启不再丢失已完成文件的账目
+                    skip_geometry = _probe_media_geometry(media_path, media_type)
+                    await history_db.add_record(
+                        HistoryRecord(
+                            task_type=media_type,
+                            input_file=media_path,
+                            model_size=use_model_size,
+                            status="completed",
+                            output_file=fp.get("output_path", ""),
+                            input_width=skip_geometry[0] if skip_geometry else 0,
+                            input_height=skip_geometry[1] if skip_geometry else 0,
+                            input_duration_sec=skip_geometry[2] if skip_geometry else 0.0,
+                        )
                     )
-                )
-                continue
+                    continue
             else:
                 logger.warning(f"断点续跑：文件指纹不匹配，重新处理 {media_path}")
 
@@ -1408,13 +1424,11 @@ async def process_batch_background(
                         "max_resolution": current_config["max_resolution"],
                         "cache_model": current_config["cache_model"],
                         "seed": current_config["seed"],
+                        # 首次尝试就保留段帧，失败后的重试才有可校验的续跑素材。
+                        "resume_frames": (max_retries > 0),
                     }
                     if "blocks_to_swap" in current_config:
                         infer_kwargs["blocks_to_swap"] = current_config["blocks_to_swap"]
-                    if attempt > 0:
-                        # 帧级断点续跑（成本治理 P2）：同文件重试复用上一轮已写盘的段帧
-                        # （分辨率降档时引擎侧尺寸校验会自动放弃复用，整段重算）
-                        infer_kwargs["resume_frames"] = True
                     result = await engine.infer_video(
                         video_path=media_path,
                         output_dir=output_dir,

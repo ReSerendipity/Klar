@@ -263,7 +263,7 @@ PHASE_2_FEATURES: list[FeatureItem] = [
         ImplementationStatus.COMPLETED,
     ),
     FeatureItem(
-        14, "CPU/轻量级引擎", "Anime4KCPP", "specialized_engines.py", Priority.P1, ImplementationStatus.COMPLETED
+        14, "CPU/轻量级引擎", "Anime4KCPP", "specialized_engines.py", Priority.P1, ImplementationStatus.FRAMEWORK_DONE
     ),
     FeatureItem(
         15,
@@ -271,7 +271,7 @@ PHASE_2_FEATURES: list[FeatureItem] = [
         "DiffBIR",
         "specialized_engines.py",
         Priority.P1,
-        ImplementationStatus.COMPLETED,
+        ImplementationStatus.FRAMEWORK_DONE,
     ),
     FeatureItem(
         16, "AdaIN 颜色校正", "Upscale-A-Video/CodeFormer", "color_fix.py", Priority.P1, ImplementationStatus.COMPLETED
@@ -499,10 +499,10 @@ PHASE_3_FEATURES: list[FeatureItem] = [
         ImplementationStatus.COMPLETED,
     ),
     FeatureItem(
-        42, "人脸修复引擎", "CodeFormer", "specialized_engines.py", Priority.P2, ImplementationStatus.COMPLETED
+        42, "人脸修复引擎", "CodeFormer", "specialized_engines.py", Priority.P2, ImplementationStatus.FRAMEWORK_DONE
     ),
     FeatureItem(
-        43, "动漫专用引擎", "Real-CUGAN", "specialized_engines.py", Priority.P2, ImplementationStatus.COMPLETED
+        43, "动漫专用引擎", "Real-CUGAN", "specialized_engines.py", Priority.P2, ImplementationStatus.FRAMEWORK_DONE
     ),
     FeatureItem(
         44, "多后端自动检测", "Anime4KCPP", "gpu_compatibility.py", Priority.P2, ImplementationStatus.COMPLETED
@@ -543,15 +543,17 @@ PHASE_4_FEATURES: list[FeatureItem] = [
     FeatureItem(
         9, "Hydra 配置管理", "Fast-SRGAN", "framework_engineering.py", Priority.P3, ImplementationStatus.COMPLETED
     ),
-    FeatureItem(10, "着色引擎", "DeOldify", "specialized_engines.py", Priority.P3, ImplementationStatus.COMPLETED),
-    FeatureItem(11, "压缩视频专用引擎", "FTVSR", "specialized_engines.py", Priority.P3, ImplementationStatus.COMPLETED),
+    FeatureItem(10, "着色引擎", "DeOldify", "specialized_engines.py", Priority.P3, ImplementationStatus.FRAMEWORK_DONE),
+    FeatureItem(
+        11, "压缩视频专用引擎", "FTVSR", "specialized_engines.py", Priority.P3, ImplementationStatus.FRAMEWORK_DONE
+    ),
     FeatureItem(
         12,
         "Video Inpainting 引擎",
         "ProPainter",
         "specialized_engines.py",
         Priority.P3,
-        ImplementationStatus.COMPLETED,
+        ImplementationStatus.FRAMEWORK_DONE,
     ),
     FeatureItem(13, "Vulkan 跨GPU厂商", "upscayl", "gpu_compatibility.py", Priority.P3, ImplementationStatus.COMPLETED),
     FeatureItem(

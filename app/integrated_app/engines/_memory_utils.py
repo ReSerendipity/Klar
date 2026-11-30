@@ -45,6 +45,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 # 环境变量: 防止 diffusers/huggingface 尝试联网导致卡住
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -874,6 +875,101 @@ def build_dit_load_signature(
         str(attention_mode),
         json.dumps(torch_compile_args or {}, sort_keys=True),
     )
+
+
+class _DiTResidencyMixin:
+    """DiT 驻留管理：加载签名守卫 + 按需加载 + 签名记录（图像/视频管线共用）。
+
+    签名与加载参数同源（都取自 ``load_kwargs``），且签名记录发生在本方法内，
+    而不是只写在 ``_load_dit_model`` 内部。后者让守卫依赖加载器的实现细节：
+    任何替换实现（测试桩、插件化加载器）都不会回写签名，守卫于是每轮都判定
+    "参数变化"并销毁重建，视频分段推理会退化成逐段重载 DiT。
+
+    宿主类需提供：``dit`` / ``vae`` / ``device`` / ``_model_config`` /
+    ``_vae_checkpoint_path`` 以及 ``_destroy_dit`` / ``_destroy_vae`` /
+    ``_load_dit_model`` / ``_load_vae_model``。
+    """
+
+    dit: Any
+    vae: Any
+    device: str
+    _model_config: dict
+    _vae_checkpoint_path: str | None
+    _dit_load_signature: tuple | None
+
+    def _destroy_dit(self) -> None: ...
+
+    def _destroy_vae(self) -> None: ...
+
+    def _load_dit_model(self, **kwargs: Any) -> Any: ...
+
+    def _load_vae_model(self, **kwargs: Any) -> Any: ...
+
+    def _ensure_dit(
+        self,
+        *,
+        load_kwargs: dict,
+        force_reload: bool = False,
+        release_vae: bool = False,
+    ) -> bool:
+        """确保 DiT 就绪，返回本次是否真正执行了加载。
+
+        Args:
+            load_kwargs: 原样透传给 ``_load_dit_model`` 的参数，同时用于推导加载签名。
+            force_reload: 强制销毁缓存并按当前参数重载。
+            release_vae: 加载前释放 VAE 腾内存、加载后恢复（视频分段路径需要）。
+        """
+        request_signature = build_dit_load_signature(
+            checkpoint_path=load_kwargs.get("checkpoint_path"),
+            precision=load_kwargs.get("precision", "fp16"),
+            blocks_to_swap=load_kwargs.get("blocks_to_swap") or 0,
+            swap_io_components=bool(load_kwargs.get("swap_io_components", False)),
+            offload_device=load_kwargs.get("offload_device") or "cpu",
+            attention_mode=load_kwargs.get("attention_mode") or "sdpa",
+            torch_compile_args=load_kwargs.get("torch_compile_args") or None,
+        )
+        cached_signature = getattr(self, "_dit_load_signature", None)
+        if self.dit is not None and not force_reload and cached_signature != request_signature:
+            logger.info("检测到 DiT 加载参数变化，重载缓存的 DiT 模型...")
+            self._destroy_dit()
+            gc.collect()
+            _force_release_memory()
+            force_reload = True
+        if self.dit is not None and not force_reload:
+            return False
+        if self.dit is not None:
+            logger.info("force_reload_dit=True: 销毁缓存的 DiT 并按当前参数重载...")
+            self._destroy_dit()
+            gc.collect()
+            _force_release_memory()
+        logger.info("DiT 模型强制重载（force_reload_dit）..." if force_reload else "DiT 模型按需加载...")
+
+        vae_was_loaded = bool(release_vae and self.vae is not None)
+        if vae_was_loaded:
+            # 内存保护: DiT 加载峰值约需 12GB RAM (6.32GB fp16 state_dict + 转换), 先释放 VAE 腾出内存
+            logger.info("DiT 加载前释放 VAE 腾出内存...")
+            self._destroy_vae()
+            gc.collect()
+            _force_release_memory()
+        try:
+            self.dit = self._load_dit_model(**load_kwargs)
+        finally:
+            # 恢复 VAE (视频阶段3 解码需要), 无论 DiT 加载成败都恢复
+            if vae_was_loaded and self.vae is None:
+                try:
+                    logger.info("DiT 加载完成, 恢复 VAE...")
+                    self.vae = self._load_vae_model(
+                        model_config=self._model_config,
+                        checkpoint_path=self._vae_checkpoint_path,
+                        device=self.device,
+                        torch_compile_args=load_kwargs.get("torch_compile_args") or None,
+                    )
+                    self.vae.to(device="cpu")
+                except Exception as e:
+                    logger.warning(f"DiT 加载后恢复 VAE 失败: {e}")
+        # 记录本次成功加载的签名：下一次守卫比对以真实加载参数为准
+        self._dit_load_signature = request_signature
+        return True
 
 
 @dataclass

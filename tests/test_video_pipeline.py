@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from app.integrated_app.engines._memory_utils import MemoryGuardConfig
-from app.integrated_app.engines._video_pipeline import _VideoPipelineMixin
+from app.integrated_app.engines._video_pipeline import RESUME_MANIFEST_FILENAME, _VideoPipelineMixin
 from app.integrated_app.video_processor import VideoInfo
 
 
@@ -270,6 +270,51 @@ class TestMemoryProtection:
             result = engine._infer_video_impl("x.mp4", str(tmp_path))
         assert not result.success
 
+    def test_insufficient_vram_hard_fails_before_segment_loop(self, tmp_path):
+        video_path = _make_test_video(tmp_path / "input.mp4", 10, 64, 64)
+        info = _make_video_info(video_path, 10, 64, 64)
+        engine = MockVideoEngine(info)
+        with (
+            patch("app.integrated_app.engines._video_pipeline._check_memory", return_value=0.0),
+            patch("app.integrated_app.engines._video_pipeline._log_memory"),
+            patch(
+                "app.integrated_app.engines._video_pipeline.get_gpu_memory_info",
+                return_value={"total_mb": 8192, "available_mb": 1024, "allocated_mb": 2048},
+            ),
+            patch(
+                "app.integrated_app.engines._video_pipeline.estimate_vram_requirements",
+                return_value=12.0,
+            ),
+            patch.object(engine, "_generation_step", wraps=engine._generation_step) as generation_step,
+        ):
+            result = engine._infer_video_impl(str(video_path), str(tmp_path / "out"), resume_frames=True)
+
+        assert not result.success
+        assert result.error is not None
+        assert "显存不足" in result.error
+        assert "12.00GB" in result.error
+        assert "3.00GB" in result.error
+        generation_step.assert_not_called()
+        # 首次尝试即写 manifest，失败后保留目录，后续重试才能校验并续跑。
+        assert (tmp_path / "out" / "_frames_fresh" / RESUME_MANIFEST_FILENAME).is_file()
+
+    def test_vram_probe_failure_is_fail_open(self, tmp_path):
+        video_path = _make_test_video(tmp_path / "input.mp4", 5, 64, 64)
+        info = _make_video_info(video_path, 5, 64, 64)
+        engine = MockVideoEngine(info)
+        with (
+            patch("app.integrated_app.engines._video_pipeline._check_memory", return_value=0.0),
+            patch("app.integrated_app.engines._video_pipeline._log_memory"),
+            patch("app.integrated_app.engines._video_pipeline._cleanup_cuda_cache"),
+            patch("app.integrated_app.engines._video_pipeline.shutil.rmtree"),
+            patch(
+                "app.integrated_app.engines._video_pipeline.get_gpu_memory_info",
+                side_effect=RuntimeError("probe failed"),
+            ),
+        ):
+            result = engine._infer_video_impl(str(video_path), str(tmp_path / "out"))
+        assert result.success
+
 
 # ---------------------------------------------------------------------------
 # 分段流式端到端
@@ -277,6 +322,13 @@ class TestMemoryProtection:
 
 
 class TestSegmentedStreamingInference:
+    @pytest.fixture(autouse=True)
+    def _disable_hardware_vram_preflight(self, monkeypatch):
+        monkeypatch.setattr(
+            "app.integrated_app.engines._video_pipeline.get_gpu_memory_info",
+            lambda: {"total_mb": 0, "available_mb": 0, "allocated_mb": 0},
+        )
+
     def test_single_segment_short_video(self, tmp_path):
         video_path = _make_test_video(tmp_path / "input.mp4", 10, 64, 64)
         info = _make_video_info(video_path, 10, 64, 64)
@@ -325,6 +377,33 @@ class TestSegmentedStreamingInference:
         # 模型已销毁归还内存
         assert engine.vae is None
         assert engine.dit is None
+
+    def test_excessive_overlap_is_clamped_before_segmenting(self, tmp_path):
+        video_path = _make_test_video(tmp_path / "input.mp4", 10, 64, 64)
+        info = _make_video_info(video_path, 10, 64, 64)
+        engine = MockVideoEngine(info)
+        with (
+            patch("app.integrated_app.engines._video_pipeline._check_memory", return_value=0.0),
+            patch("app.integrated_app.engines._video_pipeline._log_memory"),
+            patch("app.integrated_app.engines._video_pipeline._cleanup_cuda_cache"),
+            patch("app.integrated_app.engines._video_pipeline.shutil.rmtree"),
+            patch(
+                "app.integrated_app.engines._video_pipeline.get_gpu_memory_info",
+                return_value={"total_mb": 0, "available_mb": 0, "allocated_mb": 0},
+            ),
+        ):
+            result = engine._infer_video_impl(
+                str(video_path),
+                str(tmp_path / "out"),
+                batch_size=9,
+                temporal_overlap=100,
+            )
+
+        assert result.success
+        assert result.metadata["segment_size"] == 9
+        assert result.metadata["segment_overlap"] == 8
+        assert result.metadata["num_segments"] == 2
+        assert result.metadata["output_frames"] == 10
 
     def test_request_tile_kwargs_flow_into_vae_config(self, tmp_path):
         """P0-2：重试缩 tile 的 kwargs 必须落到引擎 _vae_tiled_config。"""

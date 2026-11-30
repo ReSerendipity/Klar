@@ -131,3 +131,78 @@ class TestProcessVideoTaskWiring:
         recovery_module.process_video_task.assert_called_once()
         args, kwargs = recovery_module.process_video_task.call_args
         assert kwargs.get("resume_frames") is True or (len(args) >= 8 and args[7] is True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("max_retries", "expected_resume"), [(0, False), (1, True)])
+async def test_batch_video_resume_flag_is_set_from_first_attempt(tmp_path, monkeypatch, max_retries, expected_resume):
+    """批量视频首次尝试即按 max_retries 注入 resume_frames，失败后才有帧可续。"""
+    from app.integrated_app.history_db import HistoryDB, TaskRecord
+    from app.integrated_app.services import restore_service
+    from app.integrated_app.services.task_state import task_state_store
+
+    batch_id = f"batch-video-resume-{max_retries}"
+    db = HistoryDB(db_path=str(tmp_path / f"{batch_id}.db"))
+    await db.initialize()
+    await db.create_task(TaskRecord(task_id=batch_id, record_id=0, status="processing"))
+
+    video_path = tmp_path / "input.mp4"
+    video_path.write_bytes(b"not-decoded-by-this-wiring-test")
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    out_file = out_dir / "restored.mp4"
+    out_file.write_bytes(b"mp4")
+
+    engine = MagicMock()
+    engine.infer_video = AsyncMock(
+        return_value=MagicMock(
+            success=True,
+            output_path=str(out_file),
+            processing_time=1.0,
+            metadata={"vram_peak_mb": 0.0},
+        )
+    )
+    monkeypatch.setattr(restore_service.model_registry, "get_engine", lambda: engine)
+    monkeypatch.setattr(restore_service, "compute_output_mean_luma", lambda _path: None)
+
+    app_config = {
+        "retention": {"disk_min_free_gb": 0},
+        "runtime": {
+            "batch": {"max_retries": max_retries, "retry_base_delay_seconds": 0, "retry_max_delay_seconds": 0},
+            "task": {"checkpoint_dir": str(tmp_path / "ckpt")},
+        },
+        "user_preferences": {"output_path_template": str(out_dir / "restored{ext}")},
+    }
+    task_state_store.get_cached_or_create(
+        batch_id,
+        template={
+            "task_id": batch_id,
+            "type": "batch",
+            "media_type": "video",
+            "total": 1,
+            "completed": 0,
+            "failed": 0,
+            "current_index": -1,
+            "current_file": "",
+            "results": [],
+            "config": {},
+            "use_model_size": "3b",
+        },
+    )
+    try:
+        await restore_service.process_batch_background(
+            batch_id,
+            [str(video_path)],
+            "video",
+            {"resolution": 720, "max_resolution": 0, "cache_model": False, "seed": 1},
+            "3b",
+            db,
+            MagicMock(is_cancelled=lambda _tid=None: False),
+            app_config,
+        )
+    finally:
+        task_state_store.remove(batch_id)
+        await db.close()
+
+    engine.infer_video.assert_awaited_once()
+    assert engine.infer_video.await_args.kwargs["resume_frames"] is expected_resume

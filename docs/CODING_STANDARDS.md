@@ -71,12 +71,11 @@ grep -rn --include='*.py' -iE 'C:\\Users|/home/|/Users/' .
 
 ## 5. 禁区与门禁口径（公开子集）
 
-> **为什么有这一节**：本仓库的完整 AI 协作协议 `AGENTS.md` 及其子文档 `docs/agents/`、贡献指南
-> `CONTRIBUTING.md`、修复交接日志 `FIX_LOG.md`、本地预检脚本 `precheck.ps1` 按「干净交付」决策
-> 只保留在维护者本机，**未随仓库分发**（见 `.gitignore`）。`docs/project/` 自 2026-10-20
-> （`47a918e` 解除 docs/ 忽略）起部分文件已随仓库分发（ARCHITECTURE / CONSTRAINTS /
-> FIRST_TIME_USER_GUIDE / MODULE_MAP / PROJECT_CONTEXT / model_algorithm_analysis），
-> 其余（KNOWN_ISSUES / PORTABLE_BUNDLES / AI_DEV_SOPS）仍未跟踪、不随仓库分发。
+> **为什么有这一节**：本仓库的完整 AI 协作协议 `AGENTS.md` 及其子文档 `docs/agents/`、修复交接日志
+> `FIX_LOG.md`、本地预检脚本 `precheck.ps1` 按「干净交付」决策只保留在维护者本机，**未随仓库分发**（见 `.gitignore`）；
+> `CONTRIBUTING.md` 与 `docs/project/` 的公开子集已随仓库分发，其中 `docs/project/` 自 2026-10-20
+> （`47a918e` 解除 docs/ 忽略）起已包含 ARCHITECTURE / CONSTRAINTS / FIRST_TIME_USER_GUIDE /
+> MODULE_MAP / PROJECT_CONTEXT / model_algorithm_analysis，其余本地文档不随仓库分发。
 > 本节把其中对外必须可执行的两块——**禁区声明**与**门禁口径**——摘成公开子集，使克隆后即可遵守，
 > 不依赖任何未分发文件；需要更细的规则请在 Issue / PR 中向维护者询问。
 > 冲突裁决顺序：代码与配置 > 本仓库追踪文件 > 本节摘录。

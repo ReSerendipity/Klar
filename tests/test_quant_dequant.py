@@ -312,7 +312,7 @@ class TestDownloadRouting:
             "seedvr2_3b_nvfp4.safetensors",
             "seedvr2_7b_sharp_nvfp4.safetensors",
         ):
-            assert f in hm and len(hm[f]) == 64, f
+            assert f in hm and hm[f] and len(hm[f][0]) == 64, f
 
 
 # ---------------------------------------------------------------------------

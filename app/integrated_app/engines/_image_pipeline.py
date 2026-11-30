@@ -24,10 +24,9 @@ from app.integrated_app.engines._memory_utils import (
     ImageInferenceConfig,
     _check_memory,
     _cleanup_cuda_cache,
-    _force_release_memory,
+    _DiTResidencyMixin,
     _log_memory,
     _tensor_to_uint8_np,
-    build_dit_load_signature,
     get_free_vram_gb,
     offload_model_to_cpu,
     restore_model_to_gpu,
@@ -70,7 +69,7 @@ def _resolve_unique_path(output_dir: str, filename: str) -> str:
         idx += 1
 
 
-class _ImagePipelineMixin:
+class _ImagePipelineMixin(_DiTResidencyMixin):
     """Mixin: pipeline methods extracted from SeedVR2Engine."""
 
     @oom_protect
@@ -713,42 +712,24 @@ class _ImagePipelineMixin:
             # cache_model=True 时复用上一次任务缓存的 DiT，跳过加载；
             # force_reload_dit=True 时即使有缓存也按当前参数（如 blocks_to_swap）强制重载
             force_reload_dit = bool(getattr(cfg, "force_reload_dit", False))
-            # P1-2: 加载签名守卫——缓存的 DiT 与当前请求的加载参数不一致时
-            # 自动重载（典型场景：OOM 降级重试提高了 blocks_to_swap）
-            if self.dit is not None and not force_reload_dit:
-                request_signature = build_dit_load_signature(
-                    checkpoint_path=self._dit_checkpoint_path,
-                    precision=self._dit_precision,
-                    blocks_to_swap=cfg.blocks_to_swap,
-                    swap_io_components=cfg.swap_io_components,
-                    offload_device=cfg.dit_offload_device,
-                    attention_mode=cfg.attention_mode,
-                    torch_compile_args=inf.get("torch_compile") or None,
-                )
-                if getattr(self, "_dit_load_signature", None) != request_signature:
-                    logger.info("检测到 DiT 加载参数变化，重载缓存的 DiT 模型...")
-                    self._destroy_dit()
-                    gc.collect()
-                    _force_release_memory()
-                    force_reload_dit = True
-            if self.dit is None or force_reload_dit:
-                if force_reload_dit and self.dit is not None:
-                    logger.info("force_reload_dit=True: 销毁缓存的 DiT 并按当前参数重载...")
-                    self._destroy_dit()
-                    gc.collect()
-                    _force_release_memory()
-                self.dit = self._load_dit_model(
-                    model_size=self._dit_model_size,
-                    model_config=self._model_config,
-                    checkpoint_path=self._dit_checkpoint_path,
-                    precision=self._dit_precision,
-                    device=self.device,
-                    blocks_to_swap=cfg.blocks_to_swap,
-                    swap_io_components=cfg.swap_io_components,
-                    offload_device=cfg.dit_offload_device,
-                    attention_mode=cfg.attention_mode,
-                    torch_compile_args=inf.get("torch_compile") or None,
-                )
+            # P1-2: 加载签名守卫 + 按需加载收敛到 _ensure_dit（与视频管线共用同一实现），
+            # 典型重载场景：OOM 降级重试提高了 blocks_to_swap
+            dit_loaded = self._ensure_dit(
+                load_kwargs={
+                    "model_size": self._dit_model_size,
+                    "model_config": self._model_config,
+                    "checkpoint_path": self._dit_checkpoint_path,
+                    "precision": self._dit_precision,
+                    "device": self.device,
+                    "blocks_to_swap": cfg.blocks_to_swap,
+                    "swap_io_components": cfg.swap_io_components,
+                    "offload_device": cfg.dit_offload_device,
+                    "attention_mode": cfg.attention_mode,
+                    "torch_compile_args": inf.get("torch_compile") or None,
+                },
+                force_reload=force_reload_dit,
+            )
+            if dit_loaded:
                 self.dit.to(device=self.device)
                 _log_memory("DiT加载后")
                 _check_memory()

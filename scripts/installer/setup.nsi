@@ -281,4 +281,3 @@ Section "Uninstall"
   ; 清理临时工具目录
   RMDir /r "$TOOLSDIR"
 SectionEnd
-

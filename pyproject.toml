@@ -261,4 +261,3 @@ output = "coverage.xml"
 
 [tool.coverage.html]
 directory = "htmlcov"
-

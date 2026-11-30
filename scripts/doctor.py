@@ -9,7 +9,7 @@
     2. 核心依赖可导入（fastapi/uvicorn/pydantic/yaml/...）；torch 等缺失降级为 WARN
     3. GPU / CUDA 可用性（torch.cuda）
     4. FFmpeg（imageio-ffmpeg 内置二进制或 PATH；缺失仅影响视频修复）
-    5. 模型权重文件存在性（按 config.yaml 的 model.models.<default_size> 检查）
+    5. 模型权重存在性、非空与 SHA256（按 config.yaml 的 model.models.<default_size> 检查）
     6. 磁盘剩余空间（低于 retention.disk_min_free_gb 阈值对应 FAIL）
     7. 端口 7870 占用情况
     8. .venv 存在性（与 start.bat 的优先级约定一致；precheck.ps1 为维护者本地脚本，未随仓库分发）
@@ -18,6 +18,7 @@
     python scripts/doctor.py                # 人类可读报告
     python scripts/doctor.py --json         # 机器可读输出
     python scripts/doctor.py --port 8080    # 检查自定义端口
+    python scripts/doctor.py --skip-model-hash  # 快速诊断，跳过大权重 SHA256
 
 退出码：0 = 无 FAIL 项；1 = 存在 FAIL 项（环境不可用）。
 """
@@ -34,6 +35,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 DEFAULT_PORT = 7870
 DEFAULT_MIN_FREE_GB = 5.0
@@ -134,9 +137,32 @@ def _model_base_dir(cfg: dict, project_root: Path) -> Path:
     return project_root / str(cfg.get("pretrained_dir", "model"))
 
 
-def check_model_files(config_path: Path | None = None, project_root: Path | None = None) -> CheckResult:
-    """按 config.yaml 的默认模型条目检查权重文件是否落盘。"""
+def _find_nonempty_weight(base: Path, filename: str) -> Path | None:
+    """按配置名及其别名查找第一个非空普通文件。"""
+    from app.integrated_app.utils.weight_names import find_weight_file, weight_filename_aliases
+
+    for alias in weight_filename_aliases(filename):
+        resolved = find_weight_file(base, alias)
+        if not resolved:
+            continue
+        path = Path(resolved)
+        try:
+            if path.is_file() and path.stat().st_size > 0:
+                return path
+        except OSError:
+            continue
+    return None
+
+
+def check_model_files(
+    config_path: Path | None = None,
+    project_root: Path | None = None,
+    verify_hashes: bool = True,
+) -> CheckResult:
+    """按 config.yaml 默认条目检查权重，并可校验主/备命名对应的 SHA256。"""
     import yaml
+
+    from app.integrated_app.utils.weight_names import weight_hash_candidates
 
     config_path = config_path or PROJECT_ROOT / "config.yaml"
     project_root = project_root or config_path.parent
@@ -146,28 +172,55 @@ def check_model_files(config_path: Path | None = None, project_root: Path | None
     models = cfg.get("models") or {}
     size = str(cfg.get("default_size", "3b"))
     entry = models.get(size)
-    if not entry:
+    if not isinstance(entry, dict) or not entry:
         return CheckResult(SKIP, f"config.yaml 中无 model.models.{size} 条目，跳过")
 
     base = _model_base_dir(cfg, project_root)
     precision = str(cfg.get("default_precision", "fp16"))
-    files = [
-        entry.get(f"checkpoint_{precision}"),
-        entry.get("vae_checkpoint"),
-        entry.get("pos_emb"),
-        entry.get("neg_emb"),
+    file_keys = [
+        (f"checkpoint_{precision}", precision),
+        ("vae_checkpoint", "vae"),
+        ("pos_emb", "pos_emb"),
+        ("neg_emb", "neg_emb"),
     ]
-    files = [f for f in files if f]
-    missing = [f for f in files if not (base / f).exists()]
-    if not files:
+    configured = [(key, str(entry[key])) for key, _suffix in file_keys if entry.get(key)]
+    if not configured:
         return CheckResult(SKIP, "模型条目未配置文件名，跳过")
+
+    resolved: dict[str, Path] = {}
+    missing: list[str] = []
+    for key, filename in configured:
+        path = _find_nonempty_weight(base, filename)
+        if path is None:
+            missing.append(filename)
+        else:
+            resolved[key] = path
     if missing:
         return CheckResult(
             WARN,
-            f"模型 {size}/{precision} 缺 {len(missing)}/{len(files)} 个文件（查找目录: {base}）: "
+            f"模型 {size}/{precision} 缺 {len(missing)}/{len(configured)} 个文件（缺失或为空，查找目录: {base}）: "
             f"{', '.join(missing)} — 运行 python scripts/download_model.py --size {size}",
         )
-    return CheckResult(PASS, f"模型 {size}/{precision} 的 {len(files)} 个文件齐全（{base}）")
+
+    if verify_hashes and any(weight_hash_candidates(entry, suffix) for _key, suffix in file_keys):
+        from app.integrated_app.security.integrity_check import verify_model_files
+
+        # verify_model_files 自行按别名解析；把键替换为刚选中的非空文件，避免
+        # 配置名是零字节文件时绕过别名命中并校验错对象。
+        verify_entry = {key: resolved[key].name for key, _filename in configured}
+        for _key, suffix in file_keys:
+            for hash_key in (f"sha256_{suffix}", f"sha256_{suffix}_alt"):
+                if hash_key in entry:
+                    verify_entry[hash_key] = entry[hash_key]
+        try:
+            hash_results = verify_model_files(str(base), verify_entry, precision=precision)
+        except Exception as exc:  # 诊断工具应将读取/校验异常呈现为 FAIL
+            return CheckResult(FAIL, f"模型 SHA256 校验异常: {exc}")
+        failed = [name for name, ok in hash_results.items() if not ok]
+        if failed:
+            return CheckResult(FAIL, f"模型 SHA256 校验失败: {', '.join(failed)}（查找目录: {base}）")
+
+    return CheckResult(PASS, f"模型 {size}/{precision} 的 {len(configured)} 个文件齐全（{base}）")
 
 
 def check_disk_space(path: Path | None = None, min_gb: float = DEFAULT_MIN_FREE_GB) -> CheckResult:
@@ -202,16 +255,20 @@ def check_venv(project_root: Path | None = None) -> CheckResult:
 
 
 def run_all(
-    project_root: Path | None = None, port: int = DEFAULT_PORT, min_free_gb: float = DEFAULT_MIN_FREE_GB
+    project_root: Path | None = None,
+    port: int = DEFAULT_PORT,
+    min_free_gb: float = DEFAULT_MIN_FREE_GB,
+    verify_model_hashes: bool = True,
 ) -> list[tuple[str, CheckResult]]:
     """跑全部检查，返回 [(名称, 结果), ...]。"""
+    root = project_root or PROJECT_ROOT
     return [
         ("Python 版本", check_python_version()),
         ("核心依赖", check_dependencies()),
         ("GPU / CUDA", check_gpu()),
         ("FFmpeg", check_ffmpeg()),
-        ("模型权重", check_model_files((project_root or PROJECT_ROOT) / "config.yaml")),
-        ("磁盘空间", check_disk_space(project_root or PROJECT_ROOT, min_free_gb)),
+        ("模型权重", check_model_files(root / "config.yaml", project_root=root, verify_hashes=verify_model_hashes)),
+        ("磁盘空间", check_disk_space(root, min_free_gb)),
         ("端口占用", check_port(port)),
         (".venv", check_venv(project_root)),
     ]
@@ -223,9 +280,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="输出 JSON（供 CI/脚本消费）")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="服务端口（默认 7870）")
     parser.add_argument("--min-free-gb", type=float, default=DEFAULT_MIN_FREE_GB, help="磁盘预检线（GB）")
+    parser.add_argument(
+        "--skip-model-hash",
+        action="store_true",
+        help="跳过模型 SHA256 校验以快速诊断（仍检查文件存在且非空）",
+    )
     args = parser.parse_args(argv)
 
-    results = run_all(port=args.port, min_free_gb=args.min_free_gb)
+    results = run_all(
+        port=args.port,
+        min_free_gb=args.min_free_gb,
+        verify_model_hashes=not args.skip_model_hash,
+    )
 
     if args.json:
         print(

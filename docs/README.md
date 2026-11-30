@@ -45,7 +45,7 @@
 | [adr/0001-json-locales-no-gettext.md](adr/0001-json-locales-no-gettext.md) | i18n 采用 JSON 词表（无 gettext 体系） | Implemented（2026-08-27） |
 | [adr/0002-test-layering-actual.md](adr/0002-test-layering-actual.md) | 测试分层实测（pytest + Playwright） | Implemented（2026-08-27） |
 | [adr/0003-tauri-desktop-shell-migration.md](adr/0003-tauri-desktop-shell-migration.md) | 对外分发形态采用 Tauri v2 桌面壳（追溯） | Implemented（2026-10-15） |
-| [adr/0004-incremental-updater-trust-root.md](adr/0004-incremental-updater-trust-root.md) | 增量更新器与分层发布信任根（追溯） | Implemented（2026-10-15） |
+| [adr/0004-incremental-updater-trust-root.md](adr/0004-incremental-updater-trust-root.md) | 增量更新器与分层发布信任根（追溯；已由完整安装包方案取代） | Superseded（2026-11-29） |
 | [adr/0005-event-bus-vs-progress-listeners.md](adr/0005-event-bus-vs-progress-listeners.md) | 事件总线不引入 EventBus（保留双层结构） | Implemented（2026-10-28） |
 | [adr/0006-gaussian-blend-not-adopted.md](adr/0006-gaussian-blend-not-adopted.md) | 不引入 Gaussian 混合分块 | Implemented（2026-10-28） |
 
@@ -87,13 +87,13 @@
 | [release-governance.md](release-governance.md) | 发布 / 回滚 / SLA 规范 | 现行（版本位句 2026-11-04 复核） |
 | [rollback_sop.md](rollback_sop.md) | 回滚 SOP（自动化回滚 / 版本化回滚） | 现行 |
 | [SRE_RUNBOOK.md](SRE_RUNBOOK.md) | SRE 运行手册（SLA / SLO / 回滚 / 灾难恢复演练） | 现行（适用版本句 2026-11-04 复核） |
-| [增量更新发布手册.md](增量更新发布手册.md) | 小版本增量更新发布 SOP（可复用） | 现行（示例版本号 v1.5.3 / v1.5.7 为历史实操） |
-| [发布与分发-单文件安装包.md](发布与分发-单文件安装包.md) | 单文件安装包 + 环境/模型自助下载 | **WIP，未定稿**（2026-10-31 定案的现行分发形态） |
+| [增量更新发布手册.md](增量更新发布手册.md) | 小版本增量更新发布 SOP（历史：`app-v*.zip` 路线已移除） | Superseded（自 2026-11-23 起） |
+| [发布与分发-单文件安装包.md](发布与分发-单文件安装包.md) | 单文件安装包 + 环境/模型自助下载（现行分发形态） | 现行 |
 
 ### 中文分发与用户文档
 | 文件 | 管什么 | 状态/截至 |
 |---|---|---|
-| [用户手册.md](用户手册.md) | 最终用户手册（安装 / 使用 / FAQ） | 适用 Tauri 桌面版 v1.5.1+（当前发布 1.7.0，截至 2026-11-04） |
+| [用户手册.md](用户手册.md) | 最终用户手册（安装 / 使用 / FAQ） | 适用 Tauri 桌面版 v1.5.1+（当前发布 2.0.2，截至 2026-11-29） |
 | [开发者指南.md](开发者指南.md) | 开发者指南 | 现行 |
 | [桌面应用分发全流程指南.md](桌面应用分发全流程指南.md) | AI 应用桌面化分发全流程实战复盘 | 历史复盘（多文件分卷时代；现行形态见单文件安装包文档） |
 | [输出保留策略.md](输出保留策略.md) | 输出保留策略（成本资源治理 P0-1 / P1-1） | 现行 |

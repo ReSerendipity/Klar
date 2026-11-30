@@ -2,6 +2,10 @@
   "$comment": "幻影引用历史基线：登记「追踪文件指向未随仓库分发的本地文件」中已被认可保留的条目（只防新增，不追历史）。新增条目必须写明理由；能改写为分发版路径或就地补可获取性说明的，优先改写而不是登记。校验：python scripts/check_local_only_refs.py --all。口径见 docs/CODING_STANDARDS.md 第 5 节。",
   "$schema_note": "entries[]: {file: 追踪文件相对路径, ref: 被指向的未分发路径, reason: 保留理由}",
   "entries": [
-    { "file": "docs/agent-contract.md", "ref": "AGENTS.md", "reason": "本仓副本由组织仓 governance/templates/agent-contract.md 逐字节生成，仓内不可就地改写；根 AGENTS.md 被 .gitignore 241 行以「仅本地保留」明示排除，契约第 14 行的「（若有）」本身已声明可缺。待组织模板补上可获取性说明后撤销本条（Better Harness 2026-10-29T1419 / local-ref-gate-blind-in-ci）" }
+    { "file": "docs/agent-contract.md", "ref": "AGENTS.md", "reason": "本仓副本由组织仓 governance/templates/agent-contract.md 逐字节生成，仓内不可就地改写；根 AGENTS.md 被 .gitignore 241 行以「仅本地保留」明示排除，契约第 14 行的「（若有）」本身已声明可缺。待组织模板补上可获取性说明后撤销本条（Better Harness 2026-10-29T1419 / local-ref-gate-blind-in-ci）" },
+    { "file": "CHANGELOG-2026-Q3.md", "ref": "docs/_devarchive/htmx-table-removal", "reason": "2026-09-03 死码清理的历史归档指针；CHANGELOG 顶部明确历史记录按原样保留，归档目录不随仓库分发。仅防新增，不追历史。" },
+    { "file": "CHANGELOG-2026-Q3.md", "ref": "examples/api_example.js", "reason": "2026-09-03 API 审计的历史真实调用样例；examples 为维护者本地文件，CHANGELOG 顶部已统一声明本地未分发引用。" },
+    { "file": "CHANGELOG-2026-Q3.md", "ref": "examples/api_example.py", "reason": "2026-09-03 API 审计的历史真实调用样例；examples 为维护者本地文件，CHANGELOG 顶部已统一声明本地未分发引用。" },
+    { "file": "CHANGELOG-2026-Q3.md", "ref": "docs/_devarchive", "reason": "2026-09-03 配置与遗留清理的历史归档目录；CHANGELOG 顶部明确历史记录按原样保留，归档目录不随仓库分发。仅防新增，不追历史。" }
   ]
 }

@@ -16,7 +16,7 @@
 ## 1. 版本号规范
 
 - 遵循 SemVer `MAJOR.MINOR.PATCH`；预发布用 `-alpha.N` / `-beta.N` / `-rc.N`（公共条款，§10.2）。
-- **唯一权威版本位**：`pyproject.toml` 顶层 `version`（当前 2.0.3，截至 2026-11-29）。
+- **唯一权威版本位**：`pyproject.toml` 顶层 `version`（当前 2.0.2，截至 2026-11-29）。
 - 必须同步的其它版本位：
   - `app/integrated_app/version.py`：运行时直读 `pyproject.toml`，不另存版本串。
   - `CHANGELOG.md`：每个发版小节标题含版本号。
@@ -38,8 +38,8 @@
 2. 同步版本位（见 §1 清单）。
 3. 本地打 tag 并推送：`git tag v<X.Y.Z>` → `git push origin v<X.Y.Z>`。
 4. 远端凭 tag 触发以下发布 workflow：
-   - **`portable-release.yml`**：构建 Windows x64 离线分卷便携包 → 解包冒烟 → 产物保留为 workflow artifact；
-     发布到 Release 需 `workflow_dispatch` + `upload_to_release=true`（tag 推送默认只构建不发 Release，避免覆盖增量更新包）。
+   - **`desktop-installer.yml`**：构建单文件 NSIS 安装器 `SeedVR2-Setup-v<ver>.exe` 与 `.exe.sha256`，并上传到对应 tag 的 Release；安装完成后由安装器自动重启应用。
+   - **`portable-release.yml`**（可选）：构建 Windows x64 离线分卷便携包 → 解包冒烟 → 产物保留为 workflow artifact；发布到 Release 需 `workflow_dispatch` + `upload_to_release=true`。
    - **`docker-publish.yml`**：构建并推送 ghcr.io 容器镜像。
 5. 远端建 draft Release 并挂资产 → 人工审核后 `published`。
 6. 崩溃预算核验（X2，2026-10-15 新增）：发版前在常测机器跑 `python scripts/check_crash_budget.py`（默认 7 天窗口 ≤5 次，崩溃记录见 `logs/crashes/`）；超限先复盘再发版。
@@ -49,7 +49,8 @@
 
 | 产物 | 构建位置 | 标签 / 命名 | 完整性手段 |
 |---|---|---|---|
-| Windows x64 离线分卷便携包（core / torch / model-shared / model-fp8） | 远端（`portable-release.yml`） | GitHub Release 资产，不可变（已发布资产不覆盖） | `SHA256SUMS.txt` + CycloneDX SBOM（`sbom-python.cdx.json`）+ SLSA build provenance + manifest Ed25519 签名 |
+| Windows x64 单文件安装器 | 远端（`desktop-installer.yml`） | `SeedVR2-Setup-v<ver>.exe` + `SeedVR2-Setup-v<ver>.exe.sha256`；不可变（已发布资产不覆盖） | 随附 `.sha256`；NSIS 静默覆盖安装，`/RELAUNCH` 自动重启 |
+| Windows x64 离线分卷便携包（core / torch / model-shared / model-fp8，可选） | 远端（`portable-release.yml`） | GitHub Release 资产，不可变（已发布资产不覆盖） | `SHA256SUMS.txt` + CycloneDX SBOM（`sbom-python.cdx.json`）+ SLSA build provenance + manifest Ed25519 签名 |
 | 容器镜像 `ghcr.io/ReSerendipity/seedvr2-turbo` | 远端（`docker-publish.yml`） | semver（`{{version}}` / `{{major}}.{{minor}}` / `{{major}}`）+ 不可变 `sha-<long>`；**无 floating `latest`** | `provenance: true` + `sbom: true` |
 
 - 容器镜像：推 `ghcr.io`，`packages: write`；镜像引用全小写；镜像内不含模型权重（`.dockerignore` 排除 `model/`），运行时挂载。

@@ -2,7 +2,7 @@
 
 SeedVR2 图片修复工具的桌面壳：Tauri v2 外壳 + 侧载 Python 运行时 + WebView2，
 将原有的「浏览器 + 本地 FastAPI」形态封装为原生桌面应用（托盘、通知、拖拽、
-窗口状态记忆、增量更新）。
+窗口状态记忆、完整安装包更新）。
 
 > **本地未分发引用**：本文末尾“交接与后续”与“增量更新契约”指向的 `docs/tauri-migration/` 为维护者本地
 > 过程文档目录，未随仓库分发；迁移与交接细节请在 Issue / PR 中向维护者索取。
@@ -16,8 +16,8 @@ desktop/
 │   └── desktop-bridge.js     # 前端桥接：托盘/通知/拖拽/更新对话框/标题联动（浏览器模式自动降级）
 └── src-tauri/
     ├── Cargo.toml            # Rust 依赖
-    ├── tauri.conf.json       # 应用配置（productName/identifier/updater）
-    ├── capabilities/main.json# IPC 权限：core+notification+updater，remote 放行 127.0.0.1
+    ├── tauri.conf.json       # 应用配置（productName/identifier）
+    ├── capabilities/main.json# IPC 权限：core+notification+自定义更新命令，remote 放行 127.0.0.1
     └── src/
         ├── main.rs           # 入口：单实例/插件注册/命令/窗口事件/watchdog/退出兜底
         ├── python_process.rs # Python 子进程生命周期（启动/健康检查/重启/进程树终止）
@@ -28,7 +28,7 @@ desktop/
         ├── notification.rs   # Windows Toast（前台抑制、声音开关）
         ├── drag_drop.rs      # 文件拖拽白名单 + read_dragged_file 命令
         ├── config.rs         # %APPDATA%/SeedVR2/{config.json,window_state.json} 原子读写
-        └── updater.rs        # 增量更新：GitHub 检查/semver/下载/SHA256/原子换载/回滚
+        └── updater.rs        # 完整安装包更新：GitHub 检查/semver/下载/SHA256/静默安装/自动重启
 ```
 
 ## 开发环境要求
@@ -74,9 +74,9 @@ cargo build         # 产出 target/debug/seedvr2-desktop.exe
 ## 更新契约（单一路线：完整安装包）
 
 - 官网下载与「检查更新」拿到**同一个文件**：`SeedVR2-Setup-v{version}.exe`
-- 执行序列：下载 → SHA256 校验 → 发 `update-installing` 事件 → `/S` 静默启动 NSIS；
-  安装器自带 `KillRunning` 宏杀掉壳与 Python 后覆盖安装（runtime/model/data 保留）
-  → 用户**手动重开**应用（壳无法在安装后发事件）
+- 执行序列：下载 → SHA256 校验 → 发 `update-installing` 事件 → `/S /RELAUNCH` 静默启动 NSIS；
+  安装器自带 `KillRunning` 宏杀掉壳与 Python 后覆盖安装（runtime/model/data 保留），
+  安装完成后由安装器自动拉起应用。
 - 历史版本曾并存一条代码增量路线（`app-v{ver}.zip` + 原子换载/回滚），已于 2026-11-23 移除；
   官方 `tauri-plugin-updater` 死配置（pubkey/endpoint/插件注册）与 tracked 公钥一并删除。
 

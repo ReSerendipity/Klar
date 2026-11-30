@@ -5,11 +5,14 @@ Extracted from seedvr2_engine.py as part of structural refactoring
 """
 
 import asyncio
+import contextlib
 import gc
+import json
 import logging
 import os
 import random
 import shutil
+import tempfile
 import time
 
 import numpy as np
@@ -26,27 +29,150 @@ from app.integrated_app.engines._memory_utils import (
     TILE_ALIGNMENT_FACTOR,
     _check_memory,
     _cleanup_cuda_cache,
+    _DiTResidencyMixin,
     _DivisibleCrop,
-    _force_release_memory,
     _load_memory_config,
     _log_memory,
     _NaResize,
     _RearrangeTCHW2CTHW,
     _tensor_to_uint8_np,
     _warn_memory_throttled,
-    build_dit_load_signature,
 )
 from app.integrated_app.exceptions import InferenceCancelledError
-from app.integrated_app.gpu_utils import oom_protect
+from app.integrated_app.gpu_utils import estimate_vram_requirements, get_gpu_memory_info, oom_protect
 from app.integrated_app.optimization.gpu.cache_manager import get_cache_manager
 from app.integrated_app.optimization.gpu.memory_manager import clear_memory
 from app.integrated_app.utils.output_names import build_output_name
 
 logger = logging.getLogger(__name__)
 
+RESUME_MANIFEST_FILENAME = "resume_manifest.json"
+RESUME_MANIFEST_SCHEMA_VERSION = 1
 
-class _VideoPipelineMixin:
+
+class _VideoPipelineMixin(_DiTResidencyMixin):
     """Mixin: pipeline methods extracted from SeedVR2Engine."""
+
+    @staticmethod
+    def _read_resume_manifest(frames_dir: str) -> dict | None:
+        """读取帧级续跑 manifest；缺失、损坏或版本不符时返回 None。"""
+        manifest_path = os.path.join(frames_dir, RESUME_MANIFEST_FILENAME)
+        try:
+            with open(manifest_path, encoding="utf-8") as f:
+                manifest = json.load(f)
+        except (OSError, ValueError, TypeError):
+            return None
+        if not isinstance(manifest, dict) or manifest.get("schema_version") != RESUME_MANIFEST_SCHEMA_VERSION:
+            return None
+        state = manifest.get("state")
+        return manifest if isinstance(state, dict) else None
+
+    @staticmethod
+    def _write_resume_manifest(frames_dir: str, state: dict) -> None:
+        """以临时文件 + os.replace 原子写入帧级续跑 manifest。"""
+        os.makedirs(frames_dir, exist_ok=True)
+        manifest_path = os.path.join(frames_dir, RESUME_MANIFEST_FILENAME)
+        fd, tmp_path = tempfile.mkstemp(prefix=".resume_manifest.", suffix=".tmp", dir=frames_dir)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(
+                    {"schema_version": RESUME_MANIFEST_SCHEMA_VERSION, "state": state},
+                    f,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                )
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, manifest_path)
+        except Exception:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_path)
+            raise
+
+    @staticmethod
+    def _resume_manifest_matches(frames_dir: str, state: dict) -> bool:
+        manifest = _VideoPipelineMixin._read_resume_manifest(frames_dir)
+        if manifest is None:
+            return False
+        try:
+            normalized_state = json.loads(json.dumps(state, ensure_ascii=False))
+        except (TypeError, ValueError):
+            return False
+        return manifest.get("state") == normalized_state
+
+    @staticmethod
+    def _resolve_resume_frames_dir(base_frames_dir: str, state: dict) -> str:
+        """解析可复用的帧目录；状态不符时切换到 fresh 目录并保留旧目录。"""
+        if _VideoPipelineMixin._resume_manifest_matches(base_frames_dir, state):
+            return base_frames_dir
+
+        fresh_frames_dir = base_frames_dir + "_fresh"
+        if _VideoPipelineMixin._resume_manifest_matches(fresh_frames_dir, state):
+            return fresh_frames_dir
+
+        logger.warning(
+            "帧级续跑状态不匹配（输入或推理参数已变化），保留旧帧目录 %s，改用新目录 %s",
+            base_frames_dir,
+            fresh_frames_dir,
+        )
+        # fresh 目录是本次任务的工作目录。若其中残留的是另一状态，必须清空，
+        # 否则新 manifest 会让下次重试误复用这些旧帧。
+        if os.path.isdir(fresh_frames_dir):
+            shutil.rmtree(fresh_frames_dir)
+        os.makedirs(fresh_frames_dir, exist_ok=True)
+        return fresh_frames_dir
+
+    @staticmethod
+    def _effective_segment_overlap(segment_size: int, overlap: int) -> int:
+        """将段间重叠钳制到 [0, segment_size - 1]，避免读取缓冲不解码新帧。"""
+        segment_size = max(1, int(segment_size))
+        return min(max(0, int(overlap)), segment_size - 1)
+
+    @staticmethod
+    def _preflight_video_vram(
+        *,
+        model_size: str,
+        precision: str,
+        output_width: int,
+        output_height: int,
+        segment_size: int,
+        blocks_to_swap: int,
+    ) -> RestoreResult | None:
+        """视频段循环前核对显存预算；探测失败时 fail-open。"""
+        try:
+            info = get_gpu_memory_info()
+            total_mb = float(info.get("total_mb", 0) or 0)
+            if total_mb <= 0:
+                logger.warning("显存预检跳过：未能探测到有效 GPU 总显存")
+                return None
+            available_mb = float(info.get("available_mb", 0) or 0)
+            allocated_mb = float(info.get("allocated_mb", 0) or 0)
+            budget_gb = (available_mb + allocated_mb) / 1024.0
+            required_gb = float(
+                estimate_vram_requirements(
+                    model_size,
+                    precision,
+                    output_width,
+                    output_height,
+                    segment_size,
+                    blocks_to_swap,
+                )
+            )
+        except Exception as e:  # noqa: BLE001 — 预检探测失败不得阻塞推理
+            logger.warning("显存预检跳过（探测异常）: %s", e)
+            return None
+
+        if required_gb > budget_gb:
+            return RestoreResult(
+                success=False,
+                error=(
+                    f"显存不足：当前视频推理预计需要 {required_gb:.2f}GB，"
+                    f"可用预算仅 {budget_gb:.2f}GB（available {available_mb:.0f}MB + "
+                    f"allocated {allocated_mb:.0f}MB）。请降低分辨率或段大小，"
+                    "或增大 blocks_to_swap 后重试。"
+                ),
+            )
+        return None
 
     @oom_protect
     async def infer_video(
@@ -227,8 +353,9 @@ class _VideoPipelineMixin:
             uniform_batch_size = bool(inf.get("uniform_batch_size", True))
             # prepend_frames: 视频开头反转预填充, 减少起始伪影 (自动移除)
             prepend_frames = max(0, int(inf.get("prepend_frames", 0) or 0))
-            # 帧级断点续跑（成本治理 P2）：重试场景复用上一轮已完整写盘的段帧
-            resume_frames = bool(inf.get("resume_frames", False))
+            # 帧级断点续跑（成本治理 P2）：重试场景复用上一轮已完整写盘的段帧。
+            # 以原始 kwargs 的续跑意图为准，确保 manifest 写入与失败保留语义一致。
+            resume_frames = resume_intent
             # cache_model: 是否缓存 DiT/VAE 模型跨任务复用 (12GB 默认关闭)
             cache_model = bool(inf.get("cache_model", False))
 
@@ -278,10 +405,8 @@ class _VideoPipelineMixin:
                 res_w=eff_w,
                 requested=seg_requested,
             )
-            segment_overlap = seg_overlap
 
-            # 内存保护: 校验单段内存不超过可用内存安全比例。
-            # 默认 warn：先自动缩段，仍超限只告警并继续；enforce 才返回失败（旧行为）。
+            # 内存保护: 校验单段内存不超过可用内存安全比例
             mem_cfg = _load_memory_config()
             seg_guard_mode = mem_cfg.video_segment_mode
             seg_mem_gb = self._estimate_segment_memory(segment_size, eff_h, eff_w)
@@ -337,8 +462,69 @@ class _VideoPipelineMixin:
             # 任务级隔离目录 _frames_<task_id>：段级续跑只在任务自有目录内判定
             # 帧完整性，杜绝共享 _frames 目录的跨任务帧污染
             frames_dir_override = str(inf.get("frames_dir_override") or "")
-            frames_dir = frames_dir_override if frames_dir_override else os.path.join(output_dir, "_frames")
-            os.makedirs(frames_dir, exist_ok=True)
+            base_frames_dir = frames_dir_override if frames_dir_override else os.path.join(output_dir, "_frames")
+            model_cfg = self.config.get("model", {})
+            effective_blocks_to_swap = int(inf.get("blocks_to_swap", model_cfg.get("blocks_to_swap", 0)) or 0)
+            if resume_frames:
+                try:
+                    input_stat = os.stat(video_path)
+                    input_size: int | None = input_stat.st_size
+                    input_mtime_ns: int | None = input_stat.st_mtime_ns
+                except OSError:
+                    input_size = None
+                    input_mtime_ns = None
+                resume_state = {
+                    "input_path": os.path.abspath(video_path),
+                    "input_size": input_size,
+                    "input_mtime_ns": input_mtime_ns,
+                    "total_frames": int(total_frames),
+                    "fps": float(fps),
+                    "out_fps": float(out_fps),
+                    "output_resolution": [int(res_w), int(res_h)],
+                    "model_size": self.model_size,
+                    "precision": self.precision,
+                    "seed": int(seed),
+                    "segment_size": int(segment_size),
+                    "segment_overlap": int(segment_overlap),
+                    "sample_steps": int(sample_steps),
+                    "cfg_scale": float(cfg_scale),
+                    "cfg_rescale": float(cfg_rescale),
+                    "input_noise_scale": float(input_noise_scale),
+                    "latent_noise_scale": float(latent_noise_scale),
+                    "color_correction": color_fix_method,
+                    "restoration_guidance_scale": float(inf.get("restoration_guidance_scale", 0.0) or 0.0),
+                    "blocks_to_swap": effective_blocks_to_swap,
+                    "swap_io_components": bool(
+                        inf.get("swap_io_components", model_cfg.get("swap_io_components", False))
+                    ),
+                    "offload_device": str(inf.get("offload_device", model_cfg.get("offload_device", "cpu"))),
+                    "attention_mode": str(inf.get("attention_mode", model_cfg.get("attention_mode", "sdpa"))),
+                    "torch_compile": inf.get("torch_compile") or None,
+                    "sp_size": int(sp_size),
+                    "batch_size": int(batch_size),
+                    "uniform_batch_size": bool(uniform_batch_size),
+                    "prepend_frames": int(prepend_frames),
+                    "inference_mode": inf["inference_mode"],
+                }
+                frames_dir = self._resolve_resume_frames_dir(base_frames_dir, resume_state)
+                self._write_resume_manifest(frames_dir, resume_state)
+            else:
+                frames_dir = base_frames_dir
+                os.makedirs(frames_dir, exist_ok=True)
+
+            # 仅续跑路径增加显存门禁；普通视频推理仍由提交预检与 OOM 降级阶梯处理。
+            # 预算加回 allocated，避免把已驻留模型权重在估算公式中重复扣除。
+            if resume_frames:
+                vram_error = self._preflight_video_vram(
+                    model_size=self.model_size,
+                    precision=self.precision,
+                    output_width=int(res_w),
+                    output_height=int(res_h),
+                    segment_size=int(segment_size),
+                    blocks_to_swap=effective_blocks_to_swap,
+                )
+                if vram_error is not None:
+                    return vram_error
 
             # VAE 常驻, 仅在编码/解码阶段切换到 GPU (DiT 采样阶段在 CPU)
             # P0-2: 请求级 tile 覆盖。_vae_encode/_vae_decode 只读
@@ -542,71 +728,26 @@ class _VideoPipelineMixin:
                     self._check_cancelled(f"video:segment-{seg_idx}:dit-sample")
                     model_cfg = self.config.get("model", {})
                     force_reload_dit = bool(inf.get("force_reload_dit", False))
-                    # P1-2: 加载签名守卫——缓存的 DiT 与当前加载参数不一致时自动重载
-                    if self.dit is not None and not force_reload_dit:
-                        request_signature = build_dit_load_signature(
-                            checkpoint_path=self._dit_checkpoint_path,
-                            precision=self._dit_precision,
-                            blocks_to_swap=inf.get("blocks_to_swap", model_cfg.get("blocks_to_swap", 0)),
-                            swap_io_components=inf.get(
+                    # P1-2: 加载签名守卫 + 按需加载收敛到 _ensure_dit（图像/视频共用同一实现）；
+                    # 每段加载参数一致时复用同一个 DiT，不再逐段销毁重建
+                    self._ensure_dit(
+                        load_kwargs={
+                            "model_size": self._dit_model_size,
+                            "model_config": self._model_config,
+                            "checkpoint_path": self._dit_checkpoint_path,
+                            "precision": self._dit_precision,
+                            "device": self.device,
+                            "blocks_to_swap": inf.get("blocks_to_swap", model_cfg.get("blocks_to_swap", 0)),
+                            "swap_io_components": inf.get(
                                 "swap_io_components", model_cfg.get("swap_io_components", False)
                             ),
-                            offload_device=inf.get("offload_device", model_cfg.get("offload_device", "cpu")),
-                            attention_mode=inf.get("attention_mode", model_cfg.get("attention_mode", "sdpa")),
-                            torch_compile_args=inf.get("torch_compile") or None,
-                        )
-                        if getattr(self, "_dit_load_signature", None) != request_signature:
-                            logger.info("检测到 DiT 加载参数变化，重载缓存的 DiT 模型...")
-                            self._destroy_dit()
-                            gc.collect()
-                            _force_release_memory()
-                            force_reload_dit = True
-                    if self.dit is None or force_reload_dit:
-                        if force_reload_dit and self.dit is not None:
-                            logger.info("force_reload_dit=True: 销毁缓存的 DiT 并按当前参数重载...")
-                            self._destroy_dit()
-                            gc.collect()
-                            _force_release_memory()
-                        logger.info(
-                            "DiT 模型按需加载..." if not force_reload_dit else "DiT 模型强制重载（force_reload_dit）..."
-                        )
-                        # 内存保护: DiT 加载峰值约需 12GB RAM (6.32GB fp16 state_dict + 转换),
-                        # 与图片管线一致, 加载前先释放 VAE 腾出内存, 加载后恢复
-                        vae_was_loaded = self.vae is not None
-                        if vae_was_loaded:
-                            logger.info("DiT 加载前释放 VAE 腾出内存...")
-                            self._destroy_vae()
-                            gc.collect()
-                            _force_release_memory()
-                        try:
-                            self.dit = self._load_dit_model(
-                                model_size=self._dit_model_size,
-                                model_config=self._model_config,
-                                checkpoint_path=self._dit_checkpoint_path,
-                                precision=self._dit_precision,
-                                device=self.device,
-                                blocks_to_swap=inf.get("blocks_to_swap", model_cfg.get("blocks_to_swap", 0)),
-                                swap_io_components=inf.get(
-                                    "swap_io_components", model_cfg.get("swap_io_components", False)
-                                ),
-                                offload_device=inf.get("offload_device", model_cfg.get("offload_device", "cpu")),
-                                attention_mode=inf.get("attention_mode", model_cfg.get("attention_mode", "sdpa")),
-                                torch_compile_args=inf.get("torch_compile") or None,
-                            )
-                        finally:
-                            # 恢复 VAE (阶段3 解码需要), 无论 DiT 加载成败都恢复
-                            if vae_was_loaded and self.vae is None:
-                                try:
-                                    logger.info("DiT 加载完成, 恢复 VAE...")
-                                    self.vae = self._load_vae_model(
-                                        model_config=self._model_config,
-                                        checkpoint_path=self._vae_checkpoint_path,
-                                        device=self.device,
-                                        torch_compile_args=inf.get("torch_compile") or None,
-                                    )
-                                    self.vae.to(device="cpu")
-                                except Exception as e:
-                                    logger.warning(f"DiT 加载后恢复 VAE 失败: {e}")
+                            "offload_device": inf.get("offload_device", model_cfg.get("offload_device", "cpu")),
+                            "attention_mode": inf.get("attention_mode", model_cfg.get("attention_mode", "sdpa")),
+                            "torch_compile_args": inf.get("torch_compile") or None,
+                        },
+                        force_reload=force_reload_dit,
+                        release_vae=True,
+                    )
                     text_embeds = self._get_text_embeds()
                     samples = self._generation_step(
                         cond_latents=cond_latents,
@@ -1011,12 +1152,6 @@ class _VideoPipelineMixin:
         if n <= 1:
             return 1
         return ((n - 1) // TEMPORAL_ALIGN_MULTIPLE) * TEMPORAL_ALIGN_MULTIPLE + 1
-
-    @staticmethod
-    def _effective_segment_overlap(segment_size: int, overlap: int) -> int:
-        """将段间重叠钳制到 [0, segment_size - 1]，避免读取缓冲不解码新帧。"""
-        segment_size = max(1, int(segment_size))
-        return min(max(0, int(overlap)), segment_size - 1)
 
     def _available_ram_gb(self) -> float:
         """获取当前可用系统内存 (GB)

@@ -3,9 +3,9 @@
 ## 模型格式与精度
 
 > **模型格式：`.safetensors`**（非 GGUF、非 PTH）。SeedVR2 官方与社区仓库均以
-> HuggingFace `safetensors` 格式分发，本项目仅兼容该格式。
-> 精度支持 **FP16（全精度，画质最佳）** 与 **FP8（E4M3FN 量化，省显存）** 两种；
-> **不兼容 GGUF / INT4 / INT8 等其他量化**（这些格式在修复类扩散模型中会明显损伤画质）。
+> HuggingFace / ModelScope `safetensors` 格式分发，本项目仅兼容该格式。
+> 当前支持 **FP16、FP8（E4M3FN）、MXFP8、INT8-convrot、NVFP4** 五种精度变体；
+> **不兼容 GGUF / INT4**（GGUF 不是本项目的加载格式）。
 
 ## 资源占用与效果对比
 
@@ -29,13 +29,36 @@
 
 > 📌 "最低显存"为模型推理所需的显卡显存下限（来自 `config.yaml` 的 `model.models.*.min_vram_*_gb`）；
 > "约内存"为推理时系统 RAM 占用经验值，实际以「系统状态」页监控为准。
-> ⚠️ **重要说明**：当前项目的 FP8 实现**仅用于权重存储格式**。推理时权重仍按 FP16/FP32 加载，
-> 因此 **FP8 模型和 FP16 模型的推理速度基本相同**。真正影响速度的是 BlockSwap、分辨率和帧数。
+> ⚠️ **重要说明**：除 FP8 外，MXFP8 / INT8-convrot / NVFP4 主要用于权重存储格式，加载时会反量化到计算精度；
+> 因此它们通常可减少磁盘占用，但不会像 FP8 那样直接给出独立的低显存门槛。
+> 真正影响推理速度的是 BlockSwap、分辨率和帧数。
 > - **BlockSwap 开启**：降低 20-70% 速度（取决于交换块数）
 > - **分辨率提高**：2048×2048 比 1024×1024 慢 3-4 倍  
 > - **FP8 vs FP16**：几乎无差异（当前未实现真正的 FP8 计算内核）
 >
 > 显存不足时可通过 **FP8 + BlockSwap**（GPU/CPU 动态换入换出 Transformer 块）进一步压降显存需求。
+
+### 各精度权重文件与最低显存
+
+| 尺寸 | 精度 | 文件名 | 最低显存 |
+|---|---|---|---|
+| 3B | FP16 | `seedvr2_ema_3b_fp16.safetensors` | 16 GB |
+| 3B | FP8 | `seedvr2_ema_3b_fp8_e4m3fn.safetensors` | 8 GB |
+| 3B | MXFP8 | `seedvr2_3b_mxfp8.safetensors` | 16 GB |
+| 3B | INT8-convrot | `seedvr2_3b_int8_convrot.safetensors` | 16 GB |
+| 3B | NVFP4 | `seedvr2_3b_nvfp4.safetensors` | 16 GB |
+| 7B | FP16 | `seedvr2_ema_7b_fp16.safetensors` | 24 GB |
+| 7B | FP8 | `seedvr2_ema_7b_fp8_e4m3fn.safetensors` | 12 GB |
+| 7B | MXFP8 | `seedvr2_7b_mxfp8.safetensors` | 24 GB |
+| 7B | INT8-convrot | `seedvr2_7b_int8_convrot.safetensors` | 24 GB |
+| 7B | NVFP4 | `seedvr2_7b_nvfp4.safetensors` | 24 GB |
+| 7B-Sharp | FP16 | `seedvr2_ema_7b_sharp_fp16.safetensors` | 24 GB |
+| 7B-Sharp | FP8 | `seedvr2_ema_7b_sharp_fp8_e4m3fn.safetensors` | 12 GB |
+| 7B-Sharp | MXFP8 | `seedvr2_7b_sharp_mxfp8.safetensors` | 24 GB |
+| 7B-Sharp | INT8-convrot | `seedvr2_7b_sharp_int8_convrot.safetensors` | 24 GB |
+| 7B-Sharp | NVFP4 | `seedvr2_7b_sharp_nvfp4.safetensors` | 24 GB |
+
+> 量化档下载：`python scripts/download_model.py --size <3b|7b|7b_sharp> --precisions int8_convrot mxfp8 nvfp4 --no-vae`。
 
 ## 下载方式
 
@@ -67,6 +90,15 @@ https://hf-mirror.com/numz/SeedVR2_comfyUI/resolve/main/<FILE>   # 国内加速
 | `seedvr2_ema_7b_fp8_e4m3fn.safetensors` | 7B DiT（FP8） |
 | `seedvr2_ema_7b_sharp_fp16.safetensors` | 7B-Sharp DiT（FP16） |
 | `seedvr2_ema_7b_sharp_fp8_e4m3fn.safetensors` | 7B-Sharp DiT（FP8） |
+| `seedvr2_3b_mxfp8.safetensors` | 3B DiT（MXFP8） |
+| `seedvr2_3b_int8_convrot.safetensors` | 3B DiT（INT8-convrot） |
+| `seedvr2_3b_nvfp4.safetensors` | 3B DiT（NVFP4） |
+| `seedvr2_7b_mxfp8.safetensors` | 7B DiT（MXFP8） |
+| `seedvr2_7b_int8_convrot.safetensors` | 7B DiT（INT8-convrot） |
+| `seedvr2_7b_nvfp4.safetensors` | 7B DiT（NVFP4） |
+| `seedvr2_7b_sharp_mxfp8.safetensors` | 7B-Sharp DiT（MXFP8） |
+| `seedvr2_7b_sharp_int8_convrot.safetensors` | 7B-Sharp DiT（INT8-convrot） |
+| `seedvr2_7b_sharp_nvfp4.safetensors` | 7B-Sharp DiT（NVFP4） |
 | `ema_vae_fp16.safetensors` | 视频 VAE（所有模型共用，必须） |
 | `pos_emb.pt` / `neg_emb.pt` | 文本嵌入（所有模型共用，必须） |
 

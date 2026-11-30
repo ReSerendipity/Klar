@@ -44,11 +44,57 @@ def config_file(tmp_path: Path) -> Path:
 def test_load_expected_hashes_collects_all_fields(config_file: Path):
     hashes = _load_expected_hashes(config_file)
 
-    assert hashes["seedvr2_ema_3b_fp16.safetensors"] == "aaaa1111"
-    assert hashes["seedvr2_ema_3b_fp8_e4m3fn.safetensors"] == "bbbb2222"
-    assert hashes["ema_vae_fp16.safetensors"] == "cccc3333"
-    assert hashes["pos_emb.pt"] == "dddd4444"
-    assert hashes["neg_emb.pt"] == "eeee5555"
+    assert hashes["seedvr2_ema_3b_fp16.safetensors"] == ["aaaa1111"]
+    assert hashes["seedvr2_ema_3b_fp8_e4m3fn.safetensors"] == ["bbbb2222"]
+    assert hashes["ema_vae_fp16.safetensors"] == ["cccc3333"]
+    assert hashes["pos_emb.pt"] == ["dddd4444"]
+    assert hashes["neg_emb.pt"] == ["eeee5555"]
+
+
+def test_load_expected_hashes_collects_alt_lowercases_and_deduplicates(config_file: Path):
+    config_file.write_text(
+        config_file.read_text(encoding="utf-8").replace(
+            "sha256_fp16: aaaa1111",
+            "sha256_fp16: AAAA1111\n      sha256_fp16_alt: BBBB2222\n      sha256_fp16_alt: bbbb2222",
+        ),
+        encoding="utf-8",
+    )
+
+    assert _load_expected_hashes(config_file)["seedvr2_ema_3b_fp16.safetensors"] == ["aaaa1111", "bbbb2222"]
+
+
+def test_verify_accepts_alt_hash(tmp_path: Path, config_file: Path):
+    target = tmp_path / "pos_emb.pt"
+    target.write_bytes(b"comfy-org-weights")
+    alt_hash = _sha256_of(target)
+    config_file.write_text(
+        config_file.read_text(encoding="utf-8").replace(
+            "sha256_pos_emb: dddd4444",
+            f"sha256_pos_emb: dddd4444\n      sha256_pos_emb_alt: {alt_hash.upper()}",
+        ),
+        encoding="utf-8",
+    )
+
+    verify_downloaded_hashes(tmp_path, ["pos_emb.pt"], config_file)
+
+    assert target.exists()
+
+
+def test_verify_deletes_file_when_primary_and_alt_both_mismatch(tmp_path: Path, config_file: Path):
+    target = tmp_path / "pos_emb.pt"
+    target.write_bytes(b"corrupted-bytes")
+    config_file.write_text(
+        config_file.read_text(encoding="utf-8").replace(
+            "sha256_pos_emb: dddd4444",
+            "sha256_pos_emb: dddd4444\n      sha256_pos_emb_alt: ffff6666",
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RuntimeError, match="SHA256"):
+        verify_downloaded_hashes(tmp_path, ["pos_emb.pt"], config_file)
+
+    assert not target.exists()
 
 
 def test_verify_passes_on_matching_hash(tmp_path: Path, config_file: Path):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 import socket
 import sys
@@ -14,6 +15,7 @@ from scripts.doctor import (
     PASS,
     SKIP,
     WARN,
+    CheckResult,
     _model_base_dir,
     check_dependencies,
     check_disk_space,
@@ -21,6 +23,7 @@ from scripts.doctor import (
     check_port,
     check_python_version,
     check_venv,
+    main,
     run_all,
 )
 
@@ -112,6 +115,12 @@ def _write_config(tmp_path: Path, cfg: dict) -> Path:
     return config_path
 
 
+def _write_model_files(base: Path, names=("main.safetensors", "vae.safetensors", "pos_emb.pt", "neg_emb.pt")) -> None:
+    base.mkdir(exist_ok=True)
+    for name in names:
+        (base / name).write_bytes(b"x")
+
+
 class TestCheckModelFiles:
     def _entry(self) -> dict:
         return {
@@ -146,6 +155,51 @@ class TestCheckModelFiles:
         assert result.status == WARN
         assert "download_model.py" in result.detail
 
+    def test_zero_byte_file_does_not_pass(self, tmp_path: Path):
+        base = tmp_path / "model"
+        _write_model_files(base)
+        (base / "main.safetensors").write_bytes(b"")
+        config_path = _write_config(tmp_path, self._entry())
+
+        result = check_model_files(config_path)
+
+        assert result.status == WARN
+        assert "main.safetensors" in result.detail
+        assert "为空" in result.detail
+
+    def test_weight_alias_hit_passes(self, tmp_path: Path):
+        cfg = self._entry()
+        configured_name = "seedvr2_ema_3b_fp16.safetensors"
+        cfg["model"]["models"]["3b"]["checkpoint_fp16"] = configured_name
+        alias_name = "seedvr2_3b_fp16.safetensors"
+        _write_model_files(
+            tmp_path / "model",
+            (alias_name, "vae.safetensors", "pos_emb.pt", "neg_emb.pt"),
+        )
+        config_path = _write_config(tmp_path, cfg)
+
+        result = check_model_files(config_path)
+
+        assert result.status == PASS
+        assert "4 个文件齐全" in result.detail
+
+    def test_configured_hash_passes(self, tmp_path: Path):
+        _write_model_files(tmp_path / "model")
+        cfg = self._entry()
+        cfg["model"]["models"]["3b"]["sha256_pos_emb"] = hashlib.sha256(b"x").hexdigest().upper()
+        config_path = _write_config(tmp_path, cfg)
+
+        assert check_model_files(config_path).status == PASS
+
+    def test_configured_hash_mismatch_fails_and_skip_bypasses(self, tmp_path: Path):
+        _write_model_files(tmp_path / "model")
+        cfg = self._entry()
+        cfg["model"]["models"]["3b"]["sha256_pos_emb"] = "0" * 64
+        config_path = _write_config(tmp_path, cfg)
+
+        assert check_model_files(config_path).status == FAIL
+        assert check_model_files(config_path, verify_hashes=False).status == PASS
+
     def test_missing_config_skips(self, tmp_path: Path):
         result = check_model_files(tmp_path / "nonexistent.yaml")
         assert result.status == SKIP
@@ -166,7 +220,7 @@ class TestCheckModelFiles:
 
 class TestRunAll:
     def test_returns_all_checks_with_valid_status(self):
-        results = run_all(min_free_gb=0.0)  # 磁盘用 0 阈值避免真实磁盘接近预检线的环境波动
+        results = run_all(min_free_gb=0.0, verify_model_hashes=False)  # 避免诊断测试哈希真实 GB 级权重
         names = [name for name, _ in results]
         assert names == [
             "Python 版本",
@@ -180,3 +234,32 @@ class TestRunAll:
         ]
         for _, res in results:
             assert res.status in (PASS, WARN, FAIL, SKIP)
+
+    def test_verify_model_hashes_is_forwarded(self, tmp_path: Path, monkeypatch):
+        captured = {}
+
+        def fake_check(config_path, project_root=None, verify_hashes=True):
+            captured.update(config_path=config_path, project_root=project_root, verify_hashes=verify_hashes)
+            return CheckResult(PASS, "ok")
+
+        monkeypatch.setattr("scripts.doctor.check_model_files", fake_check)
+
+        run_all(project_root=tmp_path, min_free_gb=0.0, verify_model_hashes=False)
+
+        assert captured == {
+            "config_path": tmp_path / "config.yaml",
+            "project_root": tmp_path,
+            "verify_hashes": False,
+        }
+
+    def test_cli_skip_model_hash_flag(self, monkeypatch):
+        captured = {}
+
+        def fake_run_all(**kwargs):
+            captured.update(kwargs)
+            return [("测试", CheckResult(PASS, "ok"))]
+
+        monkeypatch.setattr("scripts.doctor.run_all", fake_run_all)
+
+        assert main(["--skip-model-hash"]) == 0
+        assert captured["verify_model_hashes"] is False

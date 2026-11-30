@@ -36,7 +36,7 @@ SeedVR2-Turbo/
 ├── requirements-dev.txt      ← 开发依赖（pytest + ruff + mypy + coverage）
 ├── requirements-lock.txt     ← 锁定依赖版本（generate_lock.py 生成）
 ├── requirements-container-lock.txt ← 容器锁定依赖
-└── pyproject.toml            ← 项目元数据 + 工具配置（版本权威位，当前 1.7.0，截至 2026-11-04）
+└── pyproject.toml            ← 项目元数据 + 工具配置（版本权威位，当前 2.0.2，截至 2026-11-29）
 ```
 
 ### 3.2 禁区目录（禁止 AI 自动修改，必须人工确认）
@@ -45,7 +45,7 @@ SeedVR2-Turbo/
 | `model_lib/` 整个目录 | 第三方模型权重和研究代码，修改会直接影响生成效果和合规性 | 用户明确要求时，可以只改配置类（模型路径、超参数），不动模型推理代码 |
 | `app/integrated_app/config.py` / `config_models.py` + 仓库根级 `config.yaml` | 配置结构变动会破坏所有依赖 settings 的代码 | 新增配置项时必须同步更新 Pydantic 模型 + 第 7 节启动命令说明（本仓没有 config.example.yaml 模板，只有根级 `config.yaml`） |
 | `app/integrated_app/security/` 整个目录 | 安全模块（路径安全、CSRF、完整性、水印），改一个条件判断就可能出合规漏洞 | Bug 修复必须加攻击测试 + 人工 review |
-| `app/integrated_app/api/` 中应用入口的 lifespan 回调 | 预加载引擎顺序不能乱，乱了会导致 GPU OOM | 调整预加载顺序必须测试后人工确认 |
+| `app/integrated_app/app_server.py` 中应用入口的 lifespan 回调 | 预加载引擎顺序不能乱，乱了会导致 GPU OOM | 调整预加载顺序必须测试后人工确认 |
 
 ### 3.3 路由自动发现 & 注册规则（极重要，AI 必须遵循）
 **新增路由不需要手动 `include_router`**：`app/integrated_app/routes/__init__.py` 的 `auto_discover_routes(app)`（由 `app_server.py` 创建应用时调用）用 `pkgutil.iter_modules` 递归扫描 `routes` 包及其子包，凡模块内有名为 `router` 的属性即自动注册。

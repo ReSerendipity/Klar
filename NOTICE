@@ -10,13 +10,13 @@ Third-party attributions (required by upstream licenses):
 1. NaDiT (Native Resolution Diffusion Transformer)
    Copyright (c) 2025 Bytedance Ltd. and/or its affiliates
    Licensed under Apache License 2.0
-   Files: models/dit/*
+   Files: 上游原路径 models/dit/*；本仓落盘为 model_lib/dit/*
 
 2. Stable Diffusion 3 Video VAE (Causal Video AutoencoderKL)
    Copyright (c) 2023 HuggingFace Team
    Copyright (c) 2025 ByteDance Ltd. and/or its affiliates
    Licensed under Apache License 2.0
-   Files: models/video_vae_v3/*
+   Files: 上游原路径 models/video_vae_v3/*；本仓落盘为 model_lib/video_vae_v3/*
 
 3. waifu2x concepts (model self-descriptor attributes)
    Reference: https://github.com/nagadomi/waifu2x

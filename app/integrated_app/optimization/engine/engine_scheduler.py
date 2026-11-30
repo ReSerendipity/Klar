@@ -184,6 +184,46 @@ class Upscaler(ABC):
 
         try:
             result = self.do_upscale(input_path, output_path, **kwargs)
+            if result.success:
+                if getattr(result, "output_tensor", None) is not None:
+                    return result
+
+                result_output_path = result.output_path
+                invalid_reason = None
+                if not isinstance(result_output_path, str) or not result_output_path.strip():
+                    invalid_reason = "output_path 必须是非空字符串"
+                else:
+                    try:
+                        valid_output_file = (
+                            os.path.isfile(result_output_path) and os.path.getsize(result_output_path) > 0
+                        )
+                    except OSError:
+                        valid_output_file = False
+
+                    if not valid_output_file:
+                        invalid_reason = "output_path 必须指向大小大于 0 的现有文件"
+                    else:
+                        try:
+                            output_is_input = os.path.samefile(input_path, result_output_path)
+                        except OSError:
+                            output_is_input = os.path.normcase(os.path.realpath(input_path)) == os.path.normcase(
+                                os.path.realpath(result_output_path)
+                            )
+                        if output_is_input:
+                            invalid_reason = "output_path 与 input_path 指向同一文件"
+
+                if invalid_reason is not None:
+                    metadata = dict(result.metadata or {})
+                    metadata.update({"engine": self.engine_name, "output_path": result.output_path})
+                    error = f"引擎 {self.engine_name} 未生成有效产物: {invalid_reason}"
+                    logger.error(error)
+                    return UpscaleResult(
+                        success=False,
+                        error=error,
+                        processing_time=result.processing_time,
+                        metadata=metadata,
+                    )
+
             return result
         except Exception as e:
             logger.error(f"引擎 {self.engine_name} 放大失败: {e}")

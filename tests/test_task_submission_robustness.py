@@ -13,16 +13,18 @@
 """
 
 import asyncio
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
 
+from app.integrated_app.checkpoint import TaskCheckpoint, _file_fingerprint
 from app.integrated_app.history_db import HistoryDB, HistoryRecord, TaskRecord
 from app.integrated_app.routes.restore.batch import _resolve_idempotency_key as batch_key
 from app.integrated_app.routes.restore.recovery import recover_tasks
 from app.integrated_app.routes.restore.upload import _resolve_idempotency_key as upload_key
-from app.integrated_app.services.restore_service import process_batch_background
+from app.integrated_app.services.restore_service import _checkpoint_output_exists, process_batch_background
 from app.integrated_app.services.task_state import task_state_store
 from tests.conftest import csrf_post
 
@@ -223,6 +225,98 @@ class TestBatchPerFileLedger:
         assert total == 2
         assert all(r.status == "completed" for r in records)
         await db.close()
+
+
+def test_checkpoint_output_exists_requires_nonempty_string_and_file(tmp_path: Path):
+    empty = tmp_path / "empty.png"
+    empty.write_bytes(b"")
+    valid = tmp_path / "valid.png"
+    valid.write_bytes(b"png")
+
+    assert _checkpoint_output_exists(str(valid))
+    assert not _checkpoint_output_exists(str(empty))
+    assert not _checkpoint_output_exists(str(tmp_path / "missing.png"))
+    assert not _checkpoint_output_exists(str(tmp_path))
+    assert not _checkpoint_output_exists(None)
+    assert not _checkpoint_output_exists(123)
+    assert not _checkpoint_output_exists("")
+    assert not _checkpoint_output_exists("   ")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("output_state", ["missing", "empty"])
+async def test_matching_checkpoint_reprocesses_invalid_output(tmp_path, monkeypatch, caplog, output_state):
+    """输入指纹一致但成品丢失/为空时，必须重跑且不能按旧成品写 completed 历史。"""
+    db = HistoryDB(db_path=str(tmp_path / "h.db"))
+    await db.initialize()
+    await db.create_task(TaskRecord(task_id=f"batch-invalid-{output_state}", record_id=0, status="processing"))
+    batch_id = f"batch-invalid-{output_state}"
+
+    image = tmp_path / "a.png"
+    image.write_bytes(b"input")
+    old_output = tmp_path / "old-output.png"
+    if output_state == "empty":
+        old_output.write_bytes(b"")
+    valid_output = tmp_path / "new-output.png"
+    valid_output.write_bytes(b"restored")
+
+    checkpoint = TaskCheckpoint(str(tmp_path / "ckpt"))
+    checkpoint.save_checkpoint(
+        batch_id,
+        total=1,
+        completed_files=[{**_file_fingerprint(str(image)), "output_path": str(old_output)}],
+        remaining=[],
+        config={},
+    )
+
+    engine = MagicMock()
+    engine.infer_image = AsyncMock(return_value=_FakeResult(str(valid_output)))
+    monkeypatch.setattr("app.integrated_app.services.restore_service.model_registry.get_engine", lambda: engine)
+    monkeypatch.setattr("app.integrated_app.services.restore_service._probe_media_geometry", lambda *args: None)
+
+    app_config = {
+        "retention": {"disk_min_free_gb": 0},
+        "runtime": {"batch": {"max_retries": 0}, "task": {"checkpoint_dir": str(tmp_path / "ckpt")}},
+        "user_preferences": {"output_path_template": str(valid_output)},
+    }
+    task_state_store.get_cached_or_create(
+        batch_id,
+        template={
+            "task_id": batch_id,
+            "type": "batch",
+            "media_type": "image",
+            "total": 1,
+            "completed": 0,
+            "failed": 0,
+            "current_index": -1,
+            "current_file": "",
+            "results": [],
+            "config": {"resolution": 512},
+            "use_model_size": "3b",
+        },
+    )
+    try:
+        with caplog.at_level("WARNING"):
+            await process_batch_background(
+                batch_id,
+                [str(image)],
+                "image",
+                {"resolution": 512},
+                "3b",
+                db,
+                MagicMock(is_cancelled=lambda _tid=None: False),
+                app_config,
+            )
+        records, total = await db.get_records(limit=10)
+    finally:
+        task_state_store.remove(batch_id)
+        await db.close()
+
+    assert engine.infer_image.await_count == 1
+    assert "成品缺失或为空" in caplog.text
+    assert total == 1
+    assert records[0].status == "completed"
+    assert records[0].output_file == str(valid_output)
 
 
 @pytest.mark.asyncio

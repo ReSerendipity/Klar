@@ -4,7 +4,7 @@ outline: [2, 3]
 # 配置参考（自动生成）
 
 > 本页由 `scripts/generate_config_reference.py` 从 `app/integrated_app/config_models.py`（Pydantic 模型，含校验逻辑）自动生成，**请勿手改**；
-> 重新生成：`python scripts/generate_config_reference.py`。实际生效值以仓库根目录 `config.yaml` 为准（其中 `security` 段与密钥类配置见 [安全与合规](/guide/security)）。
+> 重新生成：`python scripts/generate_config_reference.py`。实际生效值以仓库根目录 `config.yaml` 为准（其中 `security` 段与密钥类配置见 [安全与合规](security.md)）。
 
 ## `server` 段
 HTTP 服务器配置模型
@@ -34,16 +34,30 @@ HTTP 服务器配置模型
 | `model.models.<size>.config_dir` | `str` | `''` |
 | `model.models.<size>.checkpoint_fp16` | `str` | `''` |
 | `model.models.<size>.checkpoint_fp8` | `str` | `''` |
+| `model.models.<size>.checkpoint_int8_convrot` | `str` | `''` |
+| `model.models.<size>.checkpoint_mxfp8` | `str` | `''` |
+| `model.models.<size>.checkpoint_nvfp4` | `str` | `''` |
 | `model.models.<size>.vae_checkpoint` | `str` | `''` |
 | `model.models.<size>.pos_emb` | `str` | `''` |
 | `model.models.<size>.neg_emb` | `str` | `''` |
 | `model.models.<size>.min_vram_fp16_gb` | `int` | `16` |
 | `model.models.<size>.min_vram_fp8_gb` | `int` | `8` |
+| `model.models.<size>.min_vram_int8_convrot_gb` | `int` | `16` |
+| `model.models.<size>.min_vram_mxfp8_gb` | `int` | `16` |
+| `model.models.<size>.min_vram_nvfp4_gb` | `int` | `16` |
 | `model.models.<size>.baseline_vram_fp16_gb` | `float` | `0` |
 | `model.models.<size>.baseline_vram_fp8_gb` | `float` | `0` |
 | `model.models.<size>.num_blocks` | `int` | `36` |
 | `model.models.<size>.sha256_fp16` | `str` | `''` |
+| `model.models.<size>.sha256_fp16_alt` | `str` | `''` |
 | `model.models.<size>.sha256_fp8` | `str` | `''` |
+| `model.models.<size>.sha256_fp8_alt` | `str` | `''` |
+| `model.models.<size>.sha256_int8_convrot` | `str` | `''` |
+| `model.models.<size>.sha256_int8_convrot_alt` | `str` | `''` |
+| `model.models.<size>.sha256_mxfp8` | `str` | `''` |
+| `model.models.<size>.sha256_mxfp8_alt` | `str` | `''` |
+| `model.models.<size>.sha256_nvfp4` | `str` | `''` |
+| `model.models.<size>.sha256_nvfp4_alt` | `str` | `''` |
 | `model.models.<size>.sha256_vae` | `str` | `''` |
 | `model.models.<size>.sha256_pos_emb` | `str` | `''` |
 | `model.models.<size>.sha256_neg_emb` | `str` | `''` |
@@ -132,12 +146,28 @@ GPU 后端配置模型
 | `inference.distilled_mode` | `bool` | `False` |
 | `inference.cache_model` | `bool` | `False` |
 | `inference.force_reload_dit` | `bool` | `False` |
-| `inference.torch_compile` | `dict[str, Any]` | `{}` |
+| `inference.torch_compile.dit.enabled` | `bool` | `False` |
+| `inference.torch_compile.dit.mode` | `str` | `'default'` |
+| `inference.torch_compile.dit.backend` | `str` | `'inductor'` |
+| `inference.torch_compile.dit.fullgraph` | `bool` | `False` |
+| `inference.torch_compile.dit.dynamic` | `bool` | `False` |
+| `inference.torch_compile.vae.enabled` | `bool` | `False` |
+| `inference.torch_compile.vae.mode` | `str` | `'default'` |
+| `inference.torch_compile.vae.backend` | `str` | `'inductor'` |
+| `inference.torch_compile.vae.fullgraph` | `bool` | `False` |
+| `inference.torch_compile.vae.dynamic` | `bool` | `False` |
+| `inference.memory_guard_mode` | `Literal['off', 'warn', 'enforce']` | `'warn'` |
 | `inference.memory_threshold` | `float` | `0.95` |
 | `inference.memory_min_available_gb` | `float` | `2.0` |
+| `inference.memory_warn_cooldown_s` | `float` | `30.0` |
+| `inference.memory_preload_mode` | `Literal['off', 'warn', 'enforce']` | `'warn'` |
+| `inference.memory_preload_safety_factor` | `float` | `1.5` |
+| `inference.video_segment_memory_mode` | `Literal['off', 'warn', 'enforce']` | `'warn'` |
+| `inference.max_output_side` | `int` | `6144` |
+| `inference.segment_overlap_weight` | `Literal['hann', 'linear']` | `'hann'` |
 
 ## `retention` 段
-输出产物保留策略配置模型
+输出与上传产物保留策略配置模型
 
 | 键 | 类型 | 默认值 |
 |---|---|---|
@@ -145,12 +175,14 @@ GPU 后端配置模型
 | `retention.outputs_max_files` | `int` | `0` |
 | `retention.outputs_cleanup_interval_seconds` | `int` | `3600` |
 | `retention.disk_min_free_gb` | `float` | `5.0` |
+| `retention.uploads_max_age_days` | `int` | `7` |
 
 ## `runtime` 段
 运行时配置根模型
 
 | 键 | 类型 | 默认值 |
 |---|---|---|
+| `runtime.vram_preflight_enabled` | `bool` | `True` |
 | `runtime.sse.max_duration_seconds` | `int` | `300` |
 | `runtime.sse.heartbeat_interval_seconds` | `int` | `30` |
 | `runtime.sse.poll_interval_seconds` | `float` | `0.5` |
@@ -164,6 +196,10 @@ GPU 后端配置模型
 | `runtime.retry.oom_breaker.enabled` | `bool` | `True` |
 | `runtime.retry.oom_breaker.threshold` | `int` | `3` |
 | `runtime.retry.oom_breaker.cooldown_seconds` | `float` | `600.0` |
+| `runtime.quality.enabled` | `bool` | `True` |
+| `runtime.quality.luma_min` | `float` | `8.0` |
+| `runtime.quality.threshold` | `int` | `3` |
+| `runtime.quality.cooldown_seconds` | `float` | `600.0` |
 | `runtime.task.id_length` | `int` | `16` |
 | `runtime.task.max_timeout_seconds` | `int` | `3600` |
 | `runtime.task.queue_maxsize` | `int` | `100` |
@@ -172,6 +208,7 @@ GPU 后端配置模型
 | `runtime.task.checkpoint_every` | `int` | `1` |
 | `runtime.task.stale_threshold_minutes` | `int` | `30` |
 | `runtime.task.progress_stall_timeout_minutes` | `int` | `30` |
+| `runtime.task.checkpoint_ttl_minutes` | `int` | `1440` |
 | `runtime.upload.large_file_threshold_mb` | `int` | `10` |
 | `runtime.upload.chunk_size_bytes` | `int` | `8192` |
 | `runtime.security.allowed_base_dirs` | `list[str]` | `PydanticUndefined` |
@@ -180,5 +217,8 @@ GPU 后端配置模型
 | `runtime.security.integrity_recheck_interval_seconds` | `int` | `1800` |
 | `runtime.security.max_upload_image_mb` | `int` | `50` |
 | `runtime.security.max_upload_video_mb` | `int` | `500` |
+| `runtime.security.watermark_on_failure` | `str` | `'mark_metadata'` |
+| `runtime.security.mcp_enabled_tools` | `list[str]` | `PydanticUndefined` |
+| `runtime.security.mcp_max_calls_per_minute` | `int` | `30` |
 
 - `user_preferences` = `{}`

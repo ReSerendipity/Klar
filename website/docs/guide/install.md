@@ -39,9 +39,9 @@ model:
 
 ## 备选运行方式
 
-**方式一 · 使用系统 Python（推荐，节省磁盘空间）**
+**方式一 · 使用项目 `.venv`（默认）**
 
-`start.bat` 与 `install.bat` 会优先使用系统 Python，找不到才回退到内置 WinPython。无需其他操作。
+`install.bat` / `start.bat` 会创建并使用项目根 `.venv`；没有 `.venv` 时依次尝试系统 Python，最后回退到内置 WinPython。无需其他操作。
 
 **方式二 · 使用内置 WinPython（完全隔离，无需系统 Python）**
 
