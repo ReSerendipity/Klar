@@ -10,7 +10,7 @@
 # Core
 fastapi==0.143.0
 uvicorn[standard]==0.54.0
-gunicorn==26.2.0
+gunicorn==27.0.1
 pydantic==2.14.0
 pyyaml==6.0.3
 
