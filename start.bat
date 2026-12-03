@@ -35,12 +35,6 @@ if exist "C:\Python312\python.exe" (
     goto :python_found
 )
 
-if exist "C:\Python311\python.exe" (
-    set "PYTHON_CMD=C:\Python311\python.exe"
-    echo [OK] Found system Python: C:\Python311\python.exe
-    goto :python_found
-)
-
 if exist "C:\Program Files\Python312\python.exe" (
     set "PYTHON_CMD=C:\Program Files\Python312\python.exe"
     echo [OK] Found system Python: C:\Program Files\Python312\python.exe
@@ -138,10 +132,19 @@ exit /b 1
 echo Using Python: %PYTHON_CMD%
 echo.
 
-:: Verify Python works
+:: Verify Python works and meets the supported range (pyproject: >=3.12,<3.15)
 "%PYTHON_CMD%" --version
 if errorlevel 1 (
     echo [ERROR] Python interpreter failed to run
+    pause
+    exit /b 1
+)
+"%PYTHON_CMD%" -c "import sys; sys.exit(0 if (3, 12) <= sys.version_info[:2] < (3, 15) else 1)"
+if errorlevel 1 (
+    echo [ERROR] Python 3.12-3.14 is required. See pyproject.toml for the exact range.
+    echo         Found:
+    "%PYTHON_CMD%" --version
+    echo         Install Python 3.12-3.14, or run install.bat with a supported interpreter.
     pause
     exit /b 1
 )

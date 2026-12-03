@@ -34,7 +34,7 @@ cd SeedVR2-Turbo
 | **GPU** | NVIDIA CUDA GPU（**必须**） | 独显 8GB+（3B FP8 最低档） | RTX 3060 (12GB) 或以上 |
 | **显存** | BlockSwap 可降低需求（FP8/量化只减磁盘占用，不减显存） | 8GB（3B FP8 最低档） | 12GB+ |
 | **Python** | **需要自行安装** Python 3.12+ | Python 3.12 | Python 3.12+ |
-| **磁盘空间** | 模型 + 依赖 + 缓存 | 20GB | 50GB SSD |
+| **磁盘空间** | 安装包 / 安装后 / 含模型三档 | 安装后不含模型约 3GB（无法推理） | 含 3B 模型约 25GB；建议 30GB+ SSD |
 | **内存** | BlockSwap 时需要足够内存 | 16GB | 32GB+ |
 
 > ⚠️ **重要提醒**：

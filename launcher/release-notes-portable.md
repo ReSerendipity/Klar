@@ -104,12 +104,10 @@ Get-FileHash .\SeedVR2-Portable-v*-model-fp8.zip.001 -Algorithm SHA256   # 与 S
 
 解包脚本本身会在解压前强制逐卷校验 SHA256，校验不通过会拒绝继续。
 
-进阶验证（确认清单本身可信，Git Bash / WSL / Linux）：
+进阶验证（Git Bash / WSL / Linux）：
 
 ```bash
 sha256sum -c SHA256SUMS.txt
-gpg --import release-signing-key.asc   # 公钥：仓库 website/docs/guide/release-signing-key.asc
-gpg --verify SHA256SUMS.gpg SHA256SUMS.txt
 ```
 
-`SHA256SUMS.gpg` 为发布链路自动生成的 GPG 分离签名（自配置签名密钥后的版本起提供）。
+GPG 已于 2026-10-18 退出发布链路，当前 Release 不含 `SHA256SUMS.gpg`。清单伪造防护由 Ed25519 manifest 签名承担；公钥、签名文件与核对步骤见 `docs/release-governance.md` §10.1 / §10.3。

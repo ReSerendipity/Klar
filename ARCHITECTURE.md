@@ -138,7 +138,7 @@ SeedVR2-Turbo/
 | SeedVR2-7B / 7B-Sharp FP16 | 24 GB | 高分辨率建议同时开启 BlockSwap 与 VAE tiling |
 
 其他最低条件：Python 3.12+、NVIDIA CUDA GPU、FFmpeg；源码开发建议 16 GB 以上 RAM，
-磁盘至少预留 15 GB（模型 + 运行时 + 输出）。门槛值来自 `config.yaml` 的
+磁盘三档：安装包约 0.4 GB；安装后不含模型约 3 GB；含 3B 模型约 25 GB（建议预留 ≥30 GB，另计输出文件）。门槛值来自 `config.yaml` 的
 `model.models.<size>.min_vram_*_gb`，不是性能承诺。
 
 ### 9.2 耗时口径与复现

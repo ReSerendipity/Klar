@@ -28,7 +28,7 @@ A standalone video & image super-resolution toolkit powered by SeedVR2 diffusion
 
 SeedVR2-Turbo 把字节跳动 Seed 团队与南洋理工大学 S-Lab 联合开源的 [SeedVR2](https://huggingface.co/ByteDance-Seed) 单步扩散修复模型，包装成一个**独立运行的本地 Web 应用**：上传一张图片或一段视频，即可完成超分辨率与细节增强，数据全程不出本机。它不依赖 ComfyUI，也不需要任何外部推理服务。
 
-对外正式分发为 **Tauri v2 桌面版**（单文件安装包 `SeedVR2-Setup-v<版本>.exe`，内嵌应用与引导解释器；首次启动需在「下载管理」页安装运行环境与模型）；开发者也可以直接用源码或便携分卷包在浏览器中运行。当前稳定版本为 **v2.0.2**（截至 2026-11-24）。
+对外正式分发为 **Tauri v2 桌面版**（单文件安装包 `SeedVR2-Setup-v<版本>.exe`，内嵌应用与引导解释器；首次启动需在「下载管理」页安装运行环境与模型）；开发者也可以直接用源码或便携分卷包在浏览器中运行。当前稳定版本为 **v2.0.3**（截至 2026-11-29）。
 
 ### 核心特性
 
@@ -42,31 +42,31 @@ SeedVR2-Turbo 把字节跳动 Seed 团队与南洋理工大学 S-Lab 联合开�
 
 ### 界面展示
 
-> 以下截图均在云端 Linux（无 GPU）真实启动 Web UI 后截取，浅色主题；无 GPU 时界面如实显示降级状态。
+> 以下截图均在本机 Windows（CUDA_VISIBLE_DEVICES=-1 隐藏 GPU）真实启动 v2.0.3 Web UI 后截取，浅色主题；无 GPU 时界面如实显示降级状态。截图链接暂指 `main` 分支：`v2.0.3` tag 早于本次重拍，固定该 tag 会 404；下个版本 tag 发布后改回固定 tag。
 
-**首页仪表盘** —— 一句话定位、入口卡片与状态角标。本图在无 GPU 云环境启动，角标显示「未检测到可用 GPU · 未加载」；有 GPU 时此处显示设备型号与当前模型。
+**首页仪表盘** —— 一句话定位、入口卡片与状态角标。本图在本机隐藏 GPU 启动，角标显示「未检测到可用 GPU · 未加载」；有 GPU 时此处显示设备型号与当前模型。
 
-![首页仪表盘](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@v2.0.2/docs/assets/readme-seedvr2-turbo-1-home-20261026.png)
+![首页仪表盘](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@main/docs/assets/readme-seedvr2-turbo-1-home-20261201.png)
 
 **修复工作台** —— 左侧拖拽上传图片/视频，右侧参数面板选择模型、输出分辨率与 VAE。无 GPU 时顶部提示「需要 NVIDIA CUDA GPU 才能执行修复」，界面与参数仍可完整查看。
 
-![修复工作台](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@v2.0.2/docs/assets/readme-seedvr2-turbo-2-workbench-20261026.png)
+![修复工作台](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@main/docs/assets/readme-seedvr2-turbo-2-workbench-20261201.png)
 
 **高级参数** —— 展开 DiT 配置（最大分辨率、色彩校正、批处理大小），并可勾选「强制按参数重载模型」与一键「重置」。
 
-![高级参数](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@v2.0.2/docs/assets/readme-seedvr2-turbo-3-params-20261026.png)
+![高级参数](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@main/docs/assets/readme-seedvr2-turbo-3-params-20261201.png)
 
 **历史记录** —— 表格视图管理已完成任务，支持状态筛选与结果回看。
 
-![历史记录](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@v2.0.2/docs/assets/readme-seedvr2-turbo-4-history-20261026.png)
+![历史记录](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@main/docs/assets/readme-seedvr2-turbo-4-history-20261201.png)
 
-**系统状态** —— GPU/显存/利用率与内存监控。本图为无 GPU 云环境：GPU 卡片标记 UNAVAILABLE、显存字段为 `--`；真实 GPU 环境此处显示显卡型号、显存占用与利用率曲线。
+**系统状态** —— GPU/显存/利用率与内存监控。本图为本机隐藏 GPU 环境：GPU 卡片标记 UNAVAILABLE、显存字段为 `--`；真实 GPU 环境此处显示显卡型号、显存占用与利用率曲线。
 
-![系统状态](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@v2.0.2/docs/assets/readme-seedvr2-turbo-5-system-status-20261026.png)
+![系统状态](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@main/docs/assets/readme-seedvr2-turbo-5-system-status-20261201.png)
 
 **整体架构** —— 浏览器/桌面壳 → FastAPI 后端 → 扩散推理引擎（DiT + Video VAE + Block Swap），本地存储模型、历史与输出。
 
-![架构图](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@v2.0.2/docs/assets/readme-seedvr2-turbo-7-architecture.svg)
+![架构图](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@v2.0.3/docs/assets/readme-seedvr2-turbo-7-architecture.svg)
 
 ### 快速开始
 
@@ -75,7 +75,7 @@ SeedVR2-Turbo 把字节跳动 Seed 团队与南洋理工大学 S-Lab 联合开�
 **1. 环境**
 
 - Windows x64、NVIDIA CUDA GPU（必须，不支持纯 CPU 推理）、Python 3.12–3.14（`pyproject.toml` 要求 `>=3.12,<3.15`）。
-- 磁盘预留 ≥ 15 GB；视频修复需自行安装 FFmpeg 并加入 PATH（因许可证原因不随包分发，见 [NOTICE](NOTICE)）。
+- 磁盘：安装包约 0.4GB；安装后不含模型约 3GB；下载 3B 模型后约 25GB，建议预留 ≥ 30GB。视频修复需自行安装 FFmpeg 并加入 PATH（因许可证原因不随包分发，见 [NOTICE](NOTICE)）。
 
 **2. 安装依赖**
 
@@ -137,7 +137,7 @@ python .github/scripts/check_layout.py
 | GPU | NVIDIA CUDA GPU（必须） |
 | Python | 3.12+（或使用桌面版内置便携 Python） |
 | 显存 | 3B FP8 最低 8 GB；3B FP16 约 16 GB；7B FP8 约 12 GB；7B FP16 约 24 GB |
-| 磁盘 | ≥ 15 GB |
+| 磁盘 | 安装包约 0.4GB；安装后不含模型约 3GB；含 3B 模型约 25GB（建议 ≥ 30GB） |
 
 模型精度对照（`.safetensors`）：
 
@@ -273,31 +273,31 @@ The supported distribution is a **Tauri v2 desktop build**, shipped as a single-
 
 ### Screenshots
 
-> All screenshots were taken by actually launching the web UI on a headless cloud Linux box without a GPU (light theme); the degraded no-GPU state is shown honestly.
+> All screenshots were taken by actually launching the v2.0.3 web UI on a local Windows box with the GPU hidden (CUDA_VISIBLE_DEVICES=-1, light theme); the degraded no-GPU state is shown honestly. Image links point to `main` for now: the `v2.0.3` tag predates this re-shoot, so pinning that tag would 404; they will be pinned to a tag again on the next release.
 
-**Home dashboard** — tagline, entry cards and status pill. This shot was taken on a GPU-less cloud box, so the pill reads "No GPU detected · model not loaded"; on a GPU box it shows the device name and current model.
+**Home dashboard** — tagline, entry cards and status pill. This shot was taken on a local Windows box with the GPU hidden, so the pill reads "No GPU detected · model not loaded"; on a GPU box it shows the device name and current model.
 
-![Home dashboard](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@v2.0.2/docs/assets/readme-seedvr2-turbo-1-home-20261026.png)
+![Home dashboard](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@main/docs/assets/readme-seedvr2-turbo-1-home-20261201.png)
 
 **Restore workbench** — drag & drop upload on the left; model / output resolution / VAE panel on the right. With no GPU the top shows "NVIDIA CUDA GPU required to run restoration", yet the UI and parameters remain fully inspectable.
 
-![Restore workbench](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@v2.0.2/docs/assets/readme-seedvr2-turbo-2-workbench-20261026.png)
+![Restore workbench](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@main/docs/assets/readme-seedvr2-turbo-2-workbench-20261201.png)
 
 **Advanced parameters** — DiT config (max resolution, color correction, batch size), plus a "force reload model with parameters" checkbox and a one-click reset.
 
-![Advanced parameters](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@v2.0.2/docs/assets/readme-seedvr2-turbo-3-params-20261026.png)
+![Advanced parameters](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@main/docs/assets/readme-seedvr2-turbo-3-params-20261201.png)
 
 **History** — table view of completed tasks with status filters and result review.
 
-![History](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@v2.0.2/docs/assets/readme-seedvr2-turbo-4-history-20261026.png)
+![History](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@main/docs/assets/readme-seedvr2-turbo-4-history-20261201.png)
 
-**System status** — GPU/VRAM/utilization and memory monitoring. This is the GPU-less cloud state: the GPU card is marked UNAVAILABLE and VRAM fields read `--`; on a real GPU box it shows the card model, VRAM usage and utilization curves.
+**System status** — GPU/VRAM/utilization and memory monitoring. This is the local Windows state with the GPU hidden: the GPU card is marked UNAVAILABLE and VRAM fields read `--`; on a real GPU box it shows the card model, VRAM usage and utilization curves.
 
-![System status](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@v2.0.2/docs/assets/readme-seedvr2-turbo-5-system-status-20261026.png)
+![System status](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@main/docs/assets/readme-seedvr2-turbo-5-system-status-20261201.png)
 
 **Architecture** — browser/desktop shell → FastAPI backend → diffusion engine (DiT + Video VAE + Block Swap), with local model/history/output storage.
 
-![Architecture](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@v2.0.2/docs/assets/readme-seedvr2-turbo-7-architecture.svg)
+![Architecture](https://gcore.jsdelivr.net/gh/ReSerendipity/SeedVR2-Turbo@v2.0.3/docs/assets/readme-seedvr2-turbo-7-architecture.svg)
 
 ### Quick start
 
