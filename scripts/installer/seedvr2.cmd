@@ -10,7 +10,7 @@ REM  torch/runtime), NOT the system Python.
 REM
 REM  Layout after install + in-app "download manager" setup:
 REM    <InstallDir>\app\bootstrap\python.exe        (bootstrap interpreter)
-REM    <InstallDir>\app\app\integrated_app\cli.py   (CLI source, app/app two-level)
+REM    <InstallDir>\app\scripts\agent_cli.py        (CLI source, copied with the app code)
 REM    <InstallDir>\app\model\                      (weights from download manager)
 REM
 REM  Keep this file ASCII-only: it is a .cmd parsed under the active code page.
@@ -19,7 +19,7 @@ setlocal EnableExtensions
 
 set "APPROOT=%~dp0app"
 set "PYEXE=%APPROOT%\bootstrap\python.exe"
-set "CLIPY=%APPROOT%\app\integrated_app\cli.py"
+set "CLIPY=%APPROOT%\scripts\agent_cli.py"
 
 if not exist "%PYEXE%" (
     echo [seedvr2] ERROR: bootstrap interpreter not found: %PYEXE% >&2

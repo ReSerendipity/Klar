@@ -117,7 +117,7 @@ def cmd_status(args: argparse.Namespace) -> CLIResult:
         data["sageattention_available"] = False
 
     # 检查模型文件
-    models_dir = PROJECT_ROOT / "models"
+    models_dir = PROJECT_ROOT / "model"
     data["models_dir_exists"] = models_dir.exists()
     if models_dir.exists():
         data["model_files"] = [f.name for f in models_dir.glob("*.safetensors")][:5]
@@ -170,7 +170,7 @@ def cmd_models(args: argparse.Namespace) -> CLIResult:
     """列出可用模型。"""
     data: dict[str, Any] = {"models": []}
 
-    models_dir = PROJECT_ROOT / "models"
+    models_dir = PROJECT_ROOT / "model"
     if models_dir.exists():
         for f in sorted(models_dir.glob("**/*.safetensors")):
             rel = f.relative_to(PROJECT_ROOT)
